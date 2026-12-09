@@ -1,12 +1,11 @@
 import { strict as assert } from "node:assert";
 import { writeFile } from "node:fs/promises";
-// @ts-expect-error Chrona supplies the test kernel at this at run time.
 import { paths, startModule } from "chrona/testing";
 
 let failRegistration = false;
 const module = await startModule("index.ts", { stubs: { "web.page-set": () => {
   if (failRegistration) return { error: "web temporarily unavailable" };
-  return { id: "main", catalog: "json-render@0.21.4" };
+  return { id: "main", revision: "fixture" };
 } } });
 const now = "2026-10-22T00:00:00Z";
 async function tool(id: string, args: Record<string, unknown> = {}) {
@@ -46,15 +45,30 @@ try {
   assert.deepEqual(module.calls, []);
   // On activation the documents page is registered with web.
   assert.equal((await module.send({ trigger: { kind: "activated", id: "activated", firedAt: now }, now, params: {} })).error, undefined);
-  const registered = module.calls.find((call: { method: string; params: { target: string } }) => call.params.target === "web.page-set");
-  assert.equal(registered.params.args.id, "main"); assert.equal(registered.params.args.data.doc.tool, "read");
+  const registered = module.calls.find((call: { method: string; params: { target: string } }) => targetName(call.params.target) === "web.page-set");
+  assert.equal(registered.params.args.id, "main");
+  assert.equal(registered.params.args.title, "文档");
+  assert.deepEqual(registered.params.args.tools, ["list", "read", "write", "delete"]);
+  const page = new Bun.Transpiler({ loader: "js" }).scan(registered.params.args.javascript);
+  assert.ok(page.exports.includes("default"));
+  assert.equal(registered.params.args.layout, "workspace");
+  assert.equal(registered.params.args.icon, "folder");
+  assert.ok(page.imports.some(entry => entry.path === "@chrona/web-ui"));
+  assert.ok(page.imports.every(entry => ["@chrona/web-ui", "react", "react/jsx-runtime", "lucide-react"].includes(entry.path)));
   const activate = () => module.send({ trigger: { kind: "activated", id: "activated", firedAt: now }, now, params: {} });
   assert.equal((await activate()).error, undefined);
   failRegistration = true;
   assert.ok((await activate()).error, "Failed registration must reach the existing activated retry mechanism");
   failRegistration = false;
   assert.equal((await activate()).error, undefined);
-  const registrations = module.calls.filter((call: { params: { target?: string } }) => call.params.target === "web.page-set");
+  const registrations = module.calls.filter((call: { params: { target?: string } }) => targetName(call.params.target) === "web.page-set");
   assert.equal(registrations.length, 4);
   assert.ok(registrations.every((call: { params: { args: { id: string } } }) => call.params.args.id === "main"));
 } finally { await module.stop(); }
+
+function targetName(raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  const target = raw as { moduleId: string; tool: string };
+  const names: Record<string, string> = {};
+  return `${names[target.moduleId] ?? target.moduleId.replace(/-id$/, "")}.${target.tool}`;
+}
