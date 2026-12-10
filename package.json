@@ -1,0 +1,7 @@
+{
+  "name": "chrona-files",
+  "private": true,
+  "devDependencies": {
+    "fast-check": "3.23.2"
+  }
+}

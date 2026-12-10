@@ -1,0 +1,67 @@
+# Files 预期表现表
+
+> **规范依据**：本文件遵循 `Chrona/docs/specs/README.md` 中的预期表现表规范。只描述外部可观测行为，后续测试请在标题中引用 `[FILES-NNN]`。
+
+- **模块 / 子系统**：`files`
+- **仓库位置**：`chrona-module-files`
+- **ID 前缀**：`FILES`
+- **最近核对**：2026-12-05（commit: `7f97286d770f13d766f6136dc61246c218fb51eb`）
+
+静态核对 `module.json`、`index.ts`、`files.ts`、`page.ts`、`page-ui.tsx` 与现有测试。`tested` 表示已有对应自动化断言，本次未运行测试，未确认通过；`implemented` 表示已有代码但对应自动化断言不足；`planned` 表示明确目标尚未实现。没有隔离验收证据。路径相对本仓。
+
+## 1. 职责范围与非目标
+
+- **职责范围**：本应用文档区域的列表、文本读取和写入、移动、回收、历史和恢复工具，以及 Web 文档浏览和编辑工作区。
+- **明确非目标（Out of Scope）**：执行节点文件预览归 File Viewer；Web 页面目前仅绑定 `list/read/write/delete`，移动、历史及恢复由工具提供。永久删除、网页新建文档或历史管理界面无公开实现。
+
+## 2. 核心功能预期表现表
+
+| ID | 场景 / 前置条件 (Given) | 触发动作 (When) | 预期表现 (Then) | 异常 / 边界表现 | 验证层级与用例 | 状态 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| FILES-001 | 文档目录存在 | `files.list`（省略 `dir` 为根） | 返回 `dir,parent,entries,truncated`；条目按名称排序，含名称、类型及完整相对路径，根的 `parent` 为 `null` | 空目录为空数组；不安全条目跳过，目录本身缺失/不安全返回 `error`；JSON 结果接近 16 KiB 时截断 | `Unit` `files.bun.test.ts` — `Files maps legal paths to disk and returns the same paths through list and read`（基本路径映射） | `tested` |
+| FILES-002 | 文件存在且可读 | `files.read` | 文本返回字节 `size`、`mime`、`content,truncated`；二进制返回大小及 MIME | 非 UTF-8 或包含不适合文本预览的控制字节仅返回元数据；超预算文本标 `truncated:true` 和 `[truncated]`，JSON 不超过 16 KiB；缺失或不安全文件返回 `error` | `Unit` `integration/builtin-files.bun.test.ts` — `files rejects unsafe paths, links, oversized output; caps persisted versions and restores after restart`；`files.bun.test.ts` — `Files maps legal paths to disk and returns the same paths through list and read` | `tested` |
+| FILES-003 | 目标为合法文档路径 | `files.write` | 创建父目录或替换 UTF-8 文件，返回 `{ok:true}`，保存变更前后版本；内容相同不增加历史版本 | 非字符串正文、非法/不安全路径失败并返回 `error` | `Unit` `files.bun.test.ts` — `Files maps legal paths to disk and returns the same paths through list and read`、`Files rejects generated noncanonical paths before writing to disk`；`Integration` `integration/files-runtime.bun.test.ts` — `Files SDK preserves commit order, snapshots an external write once, and restores its bytes after restart` | `tested` |
+| FILES-004 | 源文件/目录存在，目标尚未占用 | `files.move` | 移动文件或目录，返回 `{ok:true}`；源树文件记录删除标记，目标路径记录新版本 | 源缺失、目标占用或路径不安全返回 `error`；同一目标竞争仅一个移动成功，后续恢复仍可执行；失败时不能据错误推断所有历史均未写入 | `Integration` `integration/files-runtime.bun.test.ts` — `Files SDK allows one of two competing moves and accepts a restore after the conflict`；`integration/builtin-files.bun.test.ts` — `files fresh workspace: explicit external installation, owner tools, history and trash` | `tested` |
+| FILES-005 | 文档或目录存在 | `files.delete` | 移至 `.trash/<id>/<原路径>`，返回 `{ok:true,path}`；保留原路径历史，回收路径可读 | 缺失/不安全路径返回 `error`；不执行永久删除 | `Integration` `integration/builtin-files.bun.test.ts` — `files fresh workspace: explicit external installation, owner tools, history and trash`；`integration/files-runtime.bun.test.ts` — `Files SDK preserves commit order, snapshots an external write once, and restores its bytes after restart` | `tested` |
+| FILES-006 | 原路径有或没有已保存历史 | `files.history` | 返回最多最近 20 条版本，按记录顺序排列，含 `version,at,size,deleted,hash`；删除条目大小为 0、hash 为 null | 无历史返回空数组；同内容重复记录省略；已记录历史可在重启后查询；错误返回 `error` | `Integration` `integration/files-runtime.bun.test.ts` — `Files SDK preserves commit order, snapshots an external write once, and restores its bytes after restart`；`integration/builtin-files.bun.test.ts` — `files rejects unsafe paths, links, oversized output; caps persisted versions and restores after restart` | `tested` |
+| FILES-007 | 已获得非删除历史版本 ID | `files.restore` | 恢复选定版本原始字节到指定路径，返回 `{ok:true}`，记录恢复前后版本 | 无效或删除标记版本返回 `{error:"Version not found"}`；已删除文件可恢复，失败不会阻止后续有效调用 | `Unit` `files.bun.test.ts` — `concurrent mutations preserve complete file bytes and history with one content write per success`；`Integration` `integration/files-runtime.bun.test.ts` — `Files SDK preserves commit order, snapshots an external write once, and restores its bytes after restart` | `tested` |
+| FILES-008 | 同一应用收到多个文档变更请求 | 并发写入、移动、删除或恢复 | 成功请求按执行顺序产生完整文档内容和历史；外部内容变更在下次修改时保存一次 | 失败请求后可继续接受变更；没有事务回滚所有 I/O 部分失败的证据，未知结果需核对内容和历史 | `Unit` `files.bun.test.ts` — `concurrent mutations preserve complete file bytes and history with one content write per success`；`Integration` `integration/files-runtime.bun.test.ts` — 两个 `Files SDK` 用例 | `tested` |
+| FILES-009 | 应用已激活并绑定 Web | 通知 `activated` | 向 Web 注册 `main` workspace，标题“文档”，工具能力为 list/read/write/delete | 注册返回错误则抛出 `Page registration failed`；不确认的激活投递保持未确认，已有失败不自动重复投递 | `Integration` `integration/module-activation-registration.bun.test.ts` — `real files SDK activation keeps an unconfirmed delivery without replay`（persistent=false/true）；成功页面实际注册展示缺独立断言 | `tested` |
+| FILES-010 | 用户进入文档页 | 浏览目录或选择文件 | 根/上一级/面包屑导航，隐藏 `.trash`，文件名及内容可见；Markdown 支持预览/源码切换 | 无选择显示引导，空目录提示，目录及文件加载失败均有重试；截断目录提示，二进制或截断正文无法编辑 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-010]`） | `tested` |
+| FILES-011 | 选中完整可编辑文本 | 编辑、保存、取消或切换文件 | 保存前重新读当前正文；与基线一致时保存草稿，成功回到查看态并刷新；有未保存修改时切换/取消需确认 | 草稿保存期间只读且阻止切换；基线变更/截断时提示复制草稿、取消编辑再核对；写失败显示重试提示。前置核对与写之间仍可能有其他变更，缺原子条件写保证 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-011]`） | `tested` |
+| FILES-012 | 文件已选中且不在编辑中 | 更多操作 → 移到回收站 | 用户确认后调用删除，成功清空选择并刷新目录 | 取消确认不删除；失败提示操作失败，等待时禁用对应操作 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-012]`） | `tested` |
+| FILES-013 | 调用公开文档工具 | 请求非法路径或遇文件系统错误 | 文档限定在应用区域，错误以 `error` 字段返回（最多 1000 字符），记录 `files/tool_failed` 及原因，变更失败另有 `mutation_failed` | 不安全路径/文件失败；未识别工具返回错误。日志内容尚缺专门断言 | `Unit` `files.bun.test.ts` — `Files rejects generated noncanonical paths before writing to disk`；`integration/builtin-files.bun.test.ts` — `files rejects unsafe paths, links, oversized output; caps persisted versions and restores after restart` | `tested` |
+| FILES-014 | 文档目录有由外部创建的文件名 | `files.list` 后按返回路径 `files.read` | 列表中的文件路径均可以通过读取工具定位 | 当前实现可能列出不能被读取工具接受的外部名称；需统一路径合同 | `Unit` `files.bun.test.ts` — `Files only lists paths that read can address`（`test.todo`） | `planned` |
+
+## 3. 模块级不变量与状态转换
+
+- `FILES-004` 至 `FILES-008`：移动/回收记录原路径及目标路径的版本；恢复只接受非删除记录。同应用文档修改按顺序完成，失败后仍可接受后续修改。
+- `FILES-010` 至 `FILES-012`：读取 → 查看 → 编辑 → 保存前核对 → 保存或冲突提示；未保存修改需确认放弃，回收操作需用户确认。当前工具调用没有独立审批状态。
+- **关联全局不变量**：[系统不变量](../../Chrona/docs/specs/invariants.md)中的 `INV-003`、`INV-010`、`INV-022`。
+- **验证缺口**：未运行已有测试。工具清单、安装和基础工具合同另见 `integration/manifest-examples.bun.test.ts` 的 `Files capability examples match its input and output contracts`、`integration/builtin-files.bun.test.ts` 的 `files fresh workspace: explicit external installation, owner tools, history and trash`。目录 16 KiB 截断和隐藏条目缺专项断言；路径合同 TODO 见 FILES-014；部分 I/O 失败后的历史一致性及结构化日志缺验证。实时 SDK 测试 `files real SDK process registers and reads/writes content` 依赖运行环境，可能被跳过。所有文档 UI 和布局均待验证。
+
+## 4. UI 与交互预期
+
+### 4.1 必需状态覆盖
+
+| 状态 | 预期可见表现 | 主要操作 / 下一步 | 验证用例 |
+| :--- | :--- | :--- | :--- |
+| **空态 (Empty)** | `This directory is empty.`；无文件选择时 `Select a file from the sidebar to view its content.` | 浏览目录或返回上一级；没有页面内新建引导 | `Manual` 待补（FILES-010） |
+| **加载态 (Loading)** | `Loading directory…` / `Loading file…` | 等待列表或正文返回 | `Manual` 待补（FILES-010） |
+| **错误态 (Error)** | `Could not load directory.` / `Could not load file.`；变更失败 `The operation failed. Try again.`；内容冲突明确告知 | Retry；保存冲突时复制草稿、取消编辑、重新核对 | `Manual` 待补（FILES-010/011/012） |
+| **等待态 (Waiting)** | 回收及放弃草稿确认；保存待处理时正文只读、导航和相关操作受限，表单保存状态可见 | 确认或取消危险操作；等待变更返回 | `Manual` 待补（FILES-011/012） |
+| **完成态 (Done)** | 展示正文或更新后的正文；移到回收站后返回选择文件引导并刷新列表 | 继续阅读、编辑其他文件 | `Manual` 待补（FILES-010/011/012） |
+
+### 4.2 布局与文案检查
+
+- [ ] 中英文按 locale 切换，使用共享 `SplitWorkspace`、`WorkspaceHeader`；未进行浏览器文案验收。
+- [ ] `1440×900` 主操作可见且控件对齐。
+- [ ] `1024×768` 主操作可见且控件对齐。
+- [ ] `390×844` 列表与正文可切换、主操作可达、无横向页面滚动。
+- 三个视口均缺实际浏览器检查证据，本次未运行或截图。
+
+## 5. 变更记录（仅记录行为级变更）
+
+| 日期 | 涉及 ID | 变更说明 |
+| :--- | :--- | :--- |
+| 2026-12-05 | FILES-001 至 FILES-014 | 初版建立，静态核对源码及现有测试 |
