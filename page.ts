@@ -1,8 +1,9 @@
 import { css, javascript } from "./page-bundle.js";
+import meta from "./meta.json";
 
 export const PAGE = {
-  id: "main", title: "文档", description: "浏览、阅读和编辑文档。",
-  localizations: { en: { title: "Documents", description: "Browse, read, and edit documents." } },
-  layout: "workspace", icon: "folder",
-  tools: ["list","read","write","delete"], javascript, css,
+  id: "main", title: meta.title, description: meta.descriptionEn, ...('icon' in meta ? { icon: meta.icon } : {}),
+  localizations: { "zh-CN": { title: meta.titleZh, description: meta.description } },
+  layout: "workspace",
+  tools: ["list","read","write","delete"], transfer: { tool: "file-transfer" }, javascript, css,
 };

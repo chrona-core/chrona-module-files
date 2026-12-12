@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join, posix, resolve } from "node:path";
+import { constants, createReadStream, createWriteStream } from "node:fs";
+import { copyFile, link, lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 type Version = { version: string; at: string; size: number; deleted: boolean; hash: string | null };
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -45,13 +47,13 @@ class FilesRuntime {
     }
     return current;
   }
-  private async bytes(path: string) {
-    const handle = await open(await this.target(path), constants.O_RDONLY | constants.O_NOFOLLOW);
+  private async openFile(path: string) {
+    const handle = await open(await this.target(path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.nlink !== 1) throw new Error("Not a safe file");
-      return await handle.readFile();
-    } finally { await handle.close(); }
+      return { handle, size: info.size };
+    } catch (error) { await handle.close(); throw error; }
   }
   private versionDir(path: string) { return join(this.historyRoot, digest(path)); }
   private async versions(path: string): Promise<Version[]> {
@@ -59,20 +61,29 @@ class FilesRuntime {
     catch (error) { if (missing(error)) return []; throw error; }
   }
   private async record(path: string, at: string) {
-    const value = await this.recordedValue(path), items = await this.versions(path), hash = value === null ? null : digest(value);
-    if ((!items.length && value === null) || (items.length && items.at(-1)!.hash === hash)) return;
-    const dir = this.versionDir(path), version = randomUUID();
-    await mkdir(dir, { recursive: true });
-    if (value !== null) await writeFile(join(dir, version), value);
-    items.push({ version, at, size: value?.length ?? 0, deleted: value === null, hash });
+    const items = await this.versions(path), dir = this.versionDir(path), version = randomUUID();
+    const snapshot = join(dir, version);
+    let hash: string | null = null, size = 0;
+    try {
+      const source = await this.target(path);
+      await mkdir(dir, { recursive: true });
+      await copyFile(source, snapshot, constants.COPYFILE_EXCL);
+      const content = createHash("sha256");
+      for await (const chunk of createReadStream(snapshot)) { content.update(chunk); size += chunk.length; }
+      hash = content.digest("hex");
+    } catch (error) {
+      await rm(snapshot, { force: true });
+      if (!missing(error)) throw error;
+    }
+    if ((!items.length && hash === null) || items.at(-1)?.hash === hash) {
+      if (hash !== null) await rm(snapshot);
+      return;
+    }
+    items.push({ version, at, size, deleted: hash === null, hash });
     const removed = items.splice(0, Math.max(0, items.length - 20)), temporary = join(dir, "index.tmp");
     await writeFile(temporary, JSON.stringify(items));
     await rename(temporary, join(dir, "index.json"));
     for (const item of removed) if (!item.deleted) await rm(join(dir, item.version), { force: true });
-  }
-  private async recordedValue(path: string) {
-    try { return await this.bytes(path); }
-    catch (error) { if (!missing(error)) throw error; return null; }
   }
   private async tree(path: string): Promise<string[]> {
     const full = await this.target(path), info = await lstat(full);
@@ -117,16 +128,22 @@ class FilesRuntime {
     return { dir, parent: dir ? dir.split("/").slice(0, -1).join("/") : null, entries, truncated };
   }
   private async read(path: string) {
-    const value = await this.bytes(path), mime = Bun.file(join(this.root, path)).type || "application/octet-stream";
-    const textual = mime.startsWith("text/") || /(?:json|xml|javascript|yaml|toml)(?:;|$)/.test(mime);
-    if (!textual && (mime !== "application/octet-stream" || /\.(?:bin|dat)$/i.test(path))) return { size: value.length, mime };
-    let text: string;
+    const { handle, size } = await this.openFile(path);
+    const mime = Bun.file(join(this.root, path)).type || "application/octet-stream";
+    const metadata = { size, mime };
+    let text: string, truncated = false;
     try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(value);
-      if (value.some(byte => byte < 9 || (byte > 13 && byte < 32))) throw new Error("binary");
-    } catch { return { size: value.length, mime }; }
-    const result = { size: value.length, mime, content: text, truncated: false };
-    if (!fits(result)) {
+      const textual = mime.startsWith("text/") || /(?:json|xml|javascript|yaml|toml)(?:;|$)/.test(mime);
+      if (!textual && (mime !== "application/octet-stream" || /\.(?:bin|dat)$/i.test(path))) return metadata;
+      const sample = Buffer.alloc(Math.min(size, 16_384));
+      const { bytesRead } = await handle.read(sample, 0, sample.length, 0), bytes = sample.subarray(0, bytesRead);
+      truncated = bytesRead < size;
+      if (bytes.some(byte => byte < 9 || (byte > 13 && byte < 32))) return metadata;
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated }); }
+      catch (error) { if (error instanceof TypeError) return metadata; throw error; }
+    } finally { await handle.close(); }
+    const result = { ...metadata, content: text, truncated };
+    if (truncated || !fits(result)) {
       result.truncated = true;
       let end = Math.min(text.length, 16_384);
       do { result.content = text.slice(0, end) + "\n[truncated]"; end = Math.floor(end * 0.8); } while (!fits(result));
@@ -150,6 +167,46 @@ class FilesRuntime {
     const trash = `.trash/${randomUUID()}/${path}`;
     await this.move(path, trash, at); return { ok: true, path: trash };
   }
+  private mutate<T>(work: () => Promise<T>) {
+    const result = this.mutation.then(work);
+    this.mutation = result.then(() => undefined, error => {
+      console.error(JSON.stringify({ component: "files", event: "mutation_failed", error: String(error) }));
+    });
+    return result;
+  }
+  async download(ref: string) {
+    const path = this.relative(ref);
+    const { handle, size } = await this.openFile(path).catch(error => {
+      if (missing(error)) throw Object.assign(new Error("File not found"), { code: "not_found" });
+      throw error;
+    });
+    const mime = Bun.file(join(this.root, path)).type || "application/octet-stream";
+    const body = Readable.toWeb(handle.createReadStream()) as unknown as ReadableStream<Uint8Array>;
+    return new Response(body, { headers: {
+      "content-type": mime.startsWith("text/") ? "text/plain; charset=utf-8" : mime,
+      "content-length": String(size), "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(basename(path))}`,
+    } });
+  }
+  async upload(dir: string, name: string, source: ReadableStream<Uint8Array>, at: string) {
+    const folder = this.relative(dir, true);
+    const path = this.relative(folder ? `${folder}/${name}` : name);
+    if (basename(path) !== name) throw Object.assign(new Error("Invalid filename"), { code: "invalid" });
+    const destination = await this.target(path), temporary = join(dirname(destination), `.chrona-upload-${randomUUID()}`);
+    try {
+      await pipeline(Readable.fromWeb(source as unknown as Parameters<typeof Readable.fromWeb>[0]), createWriteStream(temporary, { flags: "wx", mode: 0o644 }));
+      return await this.mutate(async () => {
+        try { await link(temporary, destination); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") throw Object.assign(new Error("A file with this name already exists"), { code: "conflict" });
+          throw error;
+        }
+        await rm(temporary);
+        try { await this.record(path, at); }
+        catch (error) { await rm(destination, { force: true }); throw error; }
+        return { path };
+      });
+    } finally { await rm(temporary, { force: true }); }
+  }
   async tool(id: string, args: ToolArgs, at: string): Promise<unknown> {
     try {
       const handlers: Record<string, () => Promise<unknown>> = {
@@ -164,11 +221,7 @@ class FilesRuntime {
       if (!Object.hasOwn(handlers, id)) { this.relative(args.path); throw new Error("Unknown files tool"); }
       if (!['write', 'restore', 'move', 'delete'].includes(id)) return await handlers[id]!();
       // A mutation owns both the file bytes and the shared history index until completion.
-      const result = this.mutation.then(handlers[id]!);
-      this.mutation = result.then(() => undefined, error => {
-        console.error(JSON.stringify({ component: 'files', event: 'mutation_failed', error: String(error) }));
-      });
-      return await result;
+      return await this.mutate(handlers[id]!);
     } catch (error) {
       console.error(JSON.stringify({ component: 'files', event: 'tool_failed', tool: id, error: String(error) }));
       return { error: (error instanceof Error ? error.message : String(error)).slice(0, 1000) };
@@ -178,5 +231,5 @@ class FilesRuntime {
 
 export function createFiles(content: string, data: string) {
   const runtime = new FilesRuntime(content, data);
-  return { tool: runtime.tool.bind(runtime) };
+  return { tool: runtime.tool.bind(runtime), upload: runtime.upload.bind(runtime), download: runtime.download.bind(runtime) };
 }

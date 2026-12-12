@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "title": "Files",
+  "titleZh": "文件",
+  "description": "在浏览器中浏览、编辑和整理文档，并查看文件历史。",
+  "descriptionEn": "Browse, edit, and organize documents and view file history.",
+  "category": "Productivity",
+  "categoryZh": "效率工具",
+  "icon": "folder-open"
+}

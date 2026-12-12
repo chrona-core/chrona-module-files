@@ -16,6 +16,58 @@
   ],
   "tools": [
     {
+      "name": "file-transfer",
+      "description": "Grant Web one authenticated upload or download for an application file reference.",
+      "visibility": [
+        "modules"
+      ],
+      "agentCallable": false,
+      "agentTool": false,
+      "idempotent": true,
+      "readOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mime": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "ref"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "port": {
+            "type": "integer"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "token"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "list",
       "description": "List a document directory.",
       "examples": [

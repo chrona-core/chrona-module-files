@@ -37,6 +37,7 @@
 
 - `FILES-004` 至 `FILES-008`：移动/回收记录原路径及目标路径的版本；恢复只接受非删除记录。同应用文档修改按顺序完成，失败后仍可接受后续修改。
 - `FILES-010` 至 `FILES-012`：读取 → 查看 → 编辑 → 保存前核对 → 保存或冲突提示；未保存修改需确认放弃，回收操作需用户确认。当前工具调用没有独立审批状态。
+- 阶段 5 浏览器用例验证 2 MiB 文件经 Files 页面流式上传、下载并逐字节一致，以及子目录深链接、刷新和浏览器返回。Web 宿主测试覆盖匿名、跨源、错误应用引用及过期页面 revision 的拒绝。[浏览器用例](../../chrona-module-web/integration/files-workspace.browser-test.ts) · [Web 行为表](../../chrona-module-web/docs/behavior-spec.md#23-应用页面登记资源隔离与文件预览)
 - **关联全局不变量**：[系统不变量](../../Chrona/docs/specs/invariants.md)中的 `INV-003`、`INV-010`、`INV-022`。
 - **验证缺口**：未运行已有测试。工具清单、安装和基础工具合同另见 `integration/manifest-examples.bun.test.ts` 的 `Files capability examples match its input and output contracts`、`integration/builtin-files.bun.test.ts` 的 `files fresh workspace: explicit external installation, owner tools, history and trash`。目录 16 KiB 截断和隐藏条目缺专项断言；路径合同 TODO 见 FILES-014；部分 I/O 失败后的历史一致性及结构化日志缺验证。实时 SDK 测试 `files real SDK process registers and reads/writes content` 依赖运行环境，可能被跳过。所有文档 UI 和布局均待验证。
 

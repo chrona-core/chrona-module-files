@@ -1,21 +1,25 @@
 {
   "schema": 1,
   "source": [
-    "build-ui.ts",
     "DEVELOPMENT.md",
+    "LICENSE",
+    "build-ui.ts",
+    "bun.lock",
     "files.bun.test.ts",
     "files.ts",
     "index.ts",
-    "LICENSE",
+    "meta.json",
     "module.json",
+    "package.json",
     "page-ui.tsx",
     "page.ts",
-    "test.ts"
+    "test.ts",
+    "tsconfig.json"
   ],
   "artifacts": [
     {
       "path": "page-bundle.js",
-      "sha256": "a677c4d90208a3e4cdf1786afb603d848d958ffebcc97b869773ea71027d2329"
+      "sha256": "48050d9f2ec325a4a31c971d0e6115f7aa8f53968089344c6abac943d573f499"
     }
   ],
   "build": {

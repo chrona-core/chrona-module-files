@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { writeFile } from "node:fs/promises";
 import { paths, startModule } from "chrona/testing";
+import meta from "./meta.json";
 
 let failRegistration = false;
 const module = await startModule("index.ts", { stubs: { "web.page-set": () => {
@@ -47,12 +48,14 @@ try {
   assert.equal((await module.send({ trigger: { kind: "activated", id: "activated", firedAt: now }, now, params: {} })).error, undefined);
   const registered = module.calls.find((call: { method: string; params: { target: string } }) => targetName(call.params.target) === "web.page-set");
   assert.equal(registered.params.args.id, "main");
-  assert.equal(registered.params.args.title, "文档");
+  assert.equal(registered.params.args.title, meta.title);
+  assert.equal(registered.params.args.description, meta.descriptionEn);
+  assert.deepEqual(registered.params.args.localizations, { "zh-CN": { title: meta.titleZh, description: meta.description } });
   assert.deepEqual(registered.params.args.tools, ["list", "read", "write", "delete"]);
   const page = new Bun.Transpiler({ loader: "js" }).scan(registered.params.args.javascript);
   assert.ok(page.exports.includes("default"));
   assert.equal(registered.params.args.layout, "workspace");
-  assert.equal(registered.params.args.icon, "folder");
+  assert.equal(registered.params.args.icon, meta.icon);
   assert.ok(page.imports.some(entry => entry.path === "@chrona/web-ui"));
   assert.ok(page.imports.every(entry => ["@chrona/web-ui", "react", "react/jsx-runtime", "lucide-react"].includes(entry.path)));
   const activate = () => module.send({ trigger: { kind: "activated", id: "activated", firedAt: now }, now, params: {} });

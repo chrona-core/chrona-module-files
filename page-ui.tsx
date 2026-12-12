@@ -1,54 +1,168 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Alert, Button, CodeBlock, ItemRow, Markdown, PageShell, RowActionMenu, ScrollArea, SectionPanel,
+  Alert, AttachmentChip, Button, CodeBlock, Input, ItemRow, Markdown, PageShell, RowActionMenu, ScrollArea, SectionPanel,
   SplitWorkspace, Stack, StatusBanner, StickyFormBar, Textarea, WorkspaceHeader,
-  defineChronaPage, useConfirmation, useLocale, useModuleMutation, useModuleQuery, useUnsavedChanges,
+  defineChronaPage, useConfirmation, useModuleHost, useModuleMutation, useModuleQuery, useModuleRoute, useModuleTranslation, useUnsavedChanges,
 } from "@chrona/web-ui";
 import { Folder, FileText } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: string };
 type Listing = { parent: string | null; entries: Entry[]; truncated?: boolean };
-type Document = { content?: string; truncated?: boolean };
+type Document = { content?: string; truncated?: boolean; mime?: string };
+const raster = /^image\/(?:png|jpeg|gif|webp)(?:;|$)/i;
+
+const dictionary = {
+  en: {
+    discardTitle: "Discard unsaved changes?",
+    discardMessage: "Your edits to this file will be lost.",
+    discard: "Discard changes",
+    directory: "Directory",
+    trash: "Move to trash",
+    content: "Content",
+    directoryPath: "Directory path",
+    root: "Root",
+    parent: "Parent directory",
+    loadingDirectory: "Loading directory…",
+    directoryError: "Could not load directory.",
+    retry: "Retry",
+    emptyDirectory: "This directory is empty.",
+    partialDirectory: "Only part of this directory is shown.",
+    source: "View source",
+    preview: "View preview",
+    edit: "Edit",
+    cancelEdit: "Cancel editing",
+    fileContent: "File content",
+    selectFile: "Select a file from the sidebar to view its content.",
+    loadingFile: "Loading file…",
+    fileError: "Could not load file.",
+    operationError: "The operation failed. Try again.",
+    noTextPreview: "No text preview is available for this file.",
+    partialFile: "Only the beginning is shown. Editing is unavailable.",
+    changedFile: "This file changed. Copy your draft, cancel editing, and review the current file.",
+    editor: "Content",
+    clean: "No unsaved edits",
+    save: "Save",
+    cancel: "Cancel",
+    trashMessage: "“{{name}}” and its history will move to the trash, where they can be restored.",
+    fileActions: "More file actions for {{name}}",
+    upload: "Upload file",
+    uploading: "Uploading file…",
+    uploadError: "Could not upload the file.",
+    download: "Download file",
+    openText: "Open full text",
+  },
+  "zh-CN": {
+    discardTitle: "放弃未保存的修改？",
+    discardMessage: "对当前文件的修改将丢失。",
+    discard: "放弃修改",
+    directory: "目录",
+    trash: "移到回收站",
+    content: "正文",
+    directoryPath: "目录路径",
+    root: "根目录",
+    parent: "上一级",
+    loadingDirectory: "正在读取目录…",
+    directoryError: "读取目录失败。",
+    retry: "重试",
+    emptyDirectory: "目录为空。",
+    partialDirectory: "目录较大，只显示部分条目。",
+    source: "查看源码",
+    preview: "查看预览",
+    edit: "编辑",
+    cancelEdit: "取消编辑",
+    fileContent: "文件正文",
+    selectFile: "选择左侧文件查看内容。",
+    loadingFile: "正在读取文件…",
+    fileError: "读取文件失败。",
+    operationError: "操作失败，请重试。",
+    noTextPreview: "此文件没有文本预览。",
+    partialFile: "只显示文件开头，无法编辑。",
+    changedFile: "文件已更新。请复制草稿后取消编辑，重新打开文件核对。",
+    editor: "内容",
+    clean: "尚未修改内容",
+    save: "保存",
+    cancel: "取消",
+    trashMessage: "“{{name}}”及其历史将移到回收站，可以恢复。",
+    fileActions: "更多文件操作：{{name}}",
+    upload: "上传文件",
+    uploading: "正在上传文件…",
+    uploadError: "上传文件失败。",
+    download: "下载文件",
+    openText: "打开完整文本",
+  },
+};
 
 export default defineChronaPage(function FilesPage() {
-  const zh = useLocale() === "zh-CN";
-  const t = (cn: string, en: string) => zh ? cn : en;
-  const [dir, setDir] = useState("");
-  const [file, setFile] = useState("");
+  const t = useModuleTranslation(dictionary);
+  const route = useModuleRoute();
+  const host = useModuleHost();
+  const dir = route.segments.join("/");
+  const filename = route.query.get("file") ?? "";
+  const file = filename && !filename.includes("/") ? [...route.segments, filename].join("/") : "";
+  const view = route.query.get("view") === "source" ? "source" : "preview";
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(!file);
   const [draft, setDraft] = useState<string>();
   const [baseline, setBaseline] = useState<string>();
   const [conflict, setConflict] = useState(false);
-  const [view, setView] = useState<"preview" | "source">("preview");
   const confirm = useConfirmation();
   const listing = useModuleQuery<Listing>("list", { dir }, { placeholderData: undefined });
   const document = useModuleQuery<Document>("read", { path: file }, { enabled: !!file, placeholderData: undefined });
   const write = useModuleMutation("write");
   const trash = useModuleMutation("delete");
   const [checking, setChecking] = useState(false);
-  const pending = checking || write.isPending || trash.isPending;
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const pending = checking || write.isPending || trash.isPending || uploading;
   const editing = draft !== undefined;
   const dirty = editing && draft !== baseline;
   useUnsavedChanges(dirty || pending);
 
   const discard = () => !dirty || confirm({
-    title: t("放弃未保存的修改？", "Discard unsaved changes?"),
-    message: t("对当前文件的修改将丢失。", "Your edits to this file will be lost."),
-    action: t("放弃修改", "Discard changes"), danger: true,
+    title: t("discardTitle"),
+    message: t("discardMessage"),
+    action: t("discard"), danger: true,
   });
-  const open = async (path: string, directory: boolean) => {
-    if (pending || !await discard()) return;
+  useEffect(() => {
     setDraft(undefined);
     setConflict(false);
-    setView("preview");
+    setUploadError("");
+    setMobileSidebarOpen(!file);
     write.reset();
     trash.reset();
-    if (directory) setDir(path);
-    setFile(directory ? "" : path);
+  }, [dir, file]);
+  useEffect(() => {
+    if (trash.isSuccess && trash.variables?.path === file) {
+      route.navigate(route.segments, { query: new URLSearchParams(), replace: true });
+    }
+  }, [trash.isSuccess, file]);
+  const open = (path: string, directory: boolean) => {
+    if (pending) return;
+    if (directory) route.navigate(path ? path.split("/") : [], { query: new URLSearchParams() });
+    else {
+      if (path === file) setMobileSidebarOpen(false);
+      else route.navigate(route.segments, { query: new URLSearchParams({ file: path.split("/").at(-1)! }) });
+    }
   };
+  const toggleView = () => {
+    const query = new URLSearchParams(route.query);
+    if (view === "preview") query.set("view", "source");
+    else query.delete("view");
+    route.navigate(route.segments, { query });
+  };
+  async function upload(selected: File) {
+    setUploading(true);
+    setUploadError("");
+    try {
+      await host.uploadFile(`files/root${dir ? `/${dir}` : ""}`, selected);
+      await listing.refetch();
+    } catch (error) { setUploadError(error instanceof Error ? error.message : String(error)); }
+    finally { setUploading(false); }
+  }
   const crumbs = dir ? dir.split("/") : [];
-  const directory = t("目录", "Directory");
+  const directory = t("directory");
   const name = file.split("/").at(-1) ?? file;
   const content = document.data?.content;
+  const image = !!document.data?.mime && raster.test(document.data.mime);
   const markdown = /\.(md|markdown|mdx)$/i.test(file);
   const entries = (listing.data?.entries ?? []).filter(item => item.name !== ".trash");
 
@@ -78,27 +192,31 @@ export default defineChronaPage(function FilesPage() {
   };
 
   const moveToTrash = async () => {
-    const action = t("移到回收站", "Move to trash");
-    if (!await confirm({ title: action, action, danger: true, message: t(
-      `“${name}”及其历史将移到回收站，可以恢复。`,
-      `“${name}” and its history will move to the trash, where they can be restored.`,
-    ) })) return;
+    const action = t("trash");
+    if (!await confirm({ title: action, action, danger: true, message: t("trashMessage", { name }) })) return;
     trash.mutate({ path: file }, { onSuccess: async () => {
-      setFile("");
       await listing.refetch();
     } });
   };
 
-  return <SplitWorkspace key={file} sidebarLabel={directory} mainLabel={t("正文", "Content")} mobileSidebarOpen={!file}
+  return <SplitWorkspace sidebarLabel={directory} mainLabel={t("content")} mobileSidebarOpen={mobileSidebarOpen}
+    onMobileSidebarOpenChange={setMobileSidebarOpen}
     breadcrumb={dir || undefined} sidebar={<Stack>
-      {dir && <nav aria-label={t("目录路径", "Directory path")} className="row">
-        <Button size="xs" variant="ghost" disabled={pending} onClick={() => void open("", true)}>{t("根目录", "Root")}</Button>
+      {dir && <nav aria-label={t("directoryPath")} className="row">
+        <Button size="xs" variant="ghost" disabled={pending} onClick={() => open("", true)}>{t("root")}</Button>
         {crumbs.map((part, index) => <Button key={index} size="xs" variant="ghost" disabled={index === crumbs.length - 1 || pending}
-          onClick={() => void open(crumbs.slice(0, index + 1).join("/"), true)}>{part}</Button>)}
+          onClick={() => open(crumbs.slice(0, index + 1).join("/"), true)}>{part}</Button>)}
       </nav>}
-      {listing.data?.parent != null && <Button size="sm" variant="outline" disabled={pending} onClick={() => void open(listing.data!.parent!, true)}>{t("上一级", "Parent directory")}</Button>}
-      {listing.isPending && <StatusBanner title={t("正在读取目录…", "Loading directory…")} />}
-      {listing.isError && <Alert>{t("读取目录失败。", "Could not load directory.")} <Button size="xs" onClick={() => void listing.refetch()}>{t("重试", "Retry")}</Button></Alert>}
+      <Input type="file" label={t("upload")} disabled={pending} onChange={event => {
+        const selected = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (selected) void upload(selected);
+      }} />
+      {uploading && <StatusBanner title={t("uploading")} />}
+      {uploadError && <Alert>{t("uploadError")} {uploadError}</Alert>}
+      {listing.data?.parent != null && <Button size="sm" variant="outline" disabled={pending} onClick={() => open(listing.data!.parent!, true)}>{t("parent")}</Button>}
+      {listing.isPending && <StatusBanner title={t("loadingDirectory")} />}
+      {listing.isError && <Alert>{t("directoryError")} <Button size="xs" onClick={() => void listing.refetch()}>{t("retry")}</Button></Alert>}
       {listing.data && (entries.length ? <SectionPanel title={directory} count={entries.length} flush>
         <ul className="ui-item-list">
           {entries.map(item => {
@@ -109,43 +227,46 @@ export default defineChronaPage(function FilesPage() {
                 icon={<Icon size={15} aria-hidden="true" />}
                 title={item.name}
                 expanded={item.path === file ? true : undefined}
-                onClick={() => { if (!pending) void open(item.path, isDirectory); }}
+                onClick={() => open(item.path, isDirectory)}
               />
             </li>;
           })}
         </ul>
-      </SectionPanel> : <StatusBanner title={t("目录为空。", "This directory is empty.")} />)}
-      {listing.data?.truncated && <StatusBanner tone="warning" title={t("目录较大，只显示部分条目。", "Only part of this directory is shown.")} />}
+      </SectionPanel> : <StatusBanner title={t("emptyDirectory")} />)}
+      {listing.data?.truncated && <StatusBanner tone="warning" title={t("partialDirectory")} />}
     </Stack>}>
     {file && <WorkspaceHeader title={name} subtitle={dir ? file : undefined}>
       <Stack row>
-        {content !== undefined && markdown && !editing && <Button size="sm" variant="outline" onClick={() => setView(view === "preview" ? "source" : "preview")}>
-          {view === "preview" ? t("查看源码", "View source") : t("查看预览", "View preview")}
+        {content !== undefined && markdown && !editing && <Button size="sm" variant="outline" onClick={toggleView}>
+          {view === "preview" ? t("source") : t("preview")}
         </Button>}
-        {content !== undefined && !document.data?.truncated && !editing && <Button size="sm" variant="primary" onClick={() => { setBaseline(content); setDraft(content); setConflict(false); }}>{t("编辑", "Edit")}</Button>}
-        {editing && <Button size="sm" variant="outline" disabled={pending} onClick={() => void cancelEditing()}>{t("取消编辑", "Cancel editing")}</Button>}
+        {content !== undefined && !document.data?.truncated && !editing && <Button size="sm" variant="primary" onClick={() => { setBaseline(content); setDraft(content); setConflict(false); }}>{t("edit")}</Button>}
+        {editing && <Button size="sm" variant="outline" disabled={pending} onClick={() => void cancelEditing()}>{t("cancelEdit")}</Button>}
+        {!editing && document.data?.mime && <AttachmentChip href={host.fileUrl(`files/${file}`, true)} label={t("download")} />}
+        {!editing && document.data?.truncated && document.data.mime?.startsWith("text/") && <a href={host.fileUrl(`files/${file}`)} target="_blank" rel="noopener">{t("openText")}</a>}
         {!editing && document.data && <RowActionMenu
-          label={t(`更多文件操作：${name}`, `More file actions for ${name}`)}
-          items={[{ label: t("移到回收站", "Move to trash"), danger: true, disabled: pending, onClick: () => void moveToTrash() }]}
+          label={t("fileActions", { name })}
+          items={[{ label: t("trash"), danger: true, disabled: pending, onClick: () => void moveToTrash() }]}
         />}
       </Stack>
     </WorkspaceHeader>}
-    <ScrollArea label={t("文件正文", "File content")}><PageShell width="full"><Stack>
-      {!file ? <StatusBanner title={t("选择左侧文件查看内容。", "Select a file from the sidebar to view its content.")} /> : <>
-        {document.isPending && <StatusBanner title={t("正在读取文件…", "Loading file…")} />}
-        {document.isError && <Alert>{t("读取文件失败。", "Could not load file.")} <Button size="xs" onClick={() => void document.refetch()}>{t("重试", "Retry")}</Button></Alert>}
-        {(write.isError || trash.isError) && <Alert>{t("操作失败，请重试。", "The operation failed. Try again.")}</Alert>}
-        {document.data && content === undefined && <StatusBanner tone="warning" title={t("此文件没有文本预览。", "No text preview is available for this file.")} />}
-        {document.data?.truncated && <StatusBanner tone="warning" title={t("只显示文件开头，无法编辑。", "Only the beginning is shown. Editing is unavailable.")} />}
-        {conflict && <Alert>{t("文件已更新。请复制草稿后取消编辑，重新打开文件核对。", "This file changed. Copy your draft, cancel editing, and review the current file.")}</Alert>}
+    <ScrollArea label={t("fileContent")}><PageShell width="full"><Stack>
+      {!file ? <StatusBanner title={t("selectFile")} /> : <>
+        {document.isPending && <StatusBanner title={t("loadingFile")} />}
+        {document.isError && <Alert>{t("fileError")} <Button size="xs" onClick={() => void document.refetch()}>{t("retry")}</Button></Alert>}
+        {(write.isError || trash.isError) && <Alert>{t("operationError")}</Alert>}
+        {image && <img src={host.fileUrl(`files/${file}`)} alt={name} />}
+        {document.data && content === undefined && !image && <StatusBanner tone="warning" title={t("noTextPreview")} />}
+        {document.data?.truncated && <StatusBanner tone="warning" title={t("partialFile")} />}
+        {conflict && <Alert>{t("changedFile")}</Alert>}
         {editing ? <form className="ui-stack" onSubmit={event => { event.preventDefault(); void save(); }}>
-          <Textarea label={t("内容", "Content")} rows={16} value={draft} onChange={event => setDraft(event.target.value)} readOnly={pending} />
+          <Textarea label={t("editor")} rows={16} value={draft} onChange={event => setDraft(event.target.value)} readOnly={pending} />
           <StickyFormBar
             dirty={dirty && !conflict}
             saving={write.isPending}
-            message={!dirty ? t("尚未修改内容", "No unsaved edits") : undefined}
-            saveLabel={t("保存", "Save")}
-            discardLabel={t("取消", "Cancel")}
+            message={!dirty ? t("clean") : undefined}
+            saveLabel={t("save")}
+            discardLabel={t("cancel")}
             onDiscard={() => void cancelEditing()}
           />
         </form> : content !== undefined && (markdown && view === "preview" ? <Markdown content={content} /> : <CodeBlock code={content} />)}
