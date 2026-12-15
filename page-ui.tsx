@@ -17,6 +17,8 @@ const dictionary = {
     discardMessage: "Your edits to this file will be lost.",
     discard: "Discard changes",
     directory: "Directory",
+    filter: "Filter this directory",
+    noMatches: "No matching entries.",
     trash: "Move to trash",
     content: "Content",
     directoryPath: "Directory path",
@@ -56,6 +58,8 @@ const dictionary = {
     discardMessage: "对当前文件的修改将丢失。",
     discard: "放弃修改",
     directory: "目录",
+    filter: "筛选当前目录",
+    noMatches: "没有匹配的条目。",
     trash: "移到回收站",
     content: "正文",
     directoryPath: "目录路径",
@@ -93,6 +97,34 @@ const dictionary = {
 };
 
 export default defineChronaPage(function FilesPage() {
+  return useModuleHost().id === "sidebar" ? <DirectoryPanel /> : <Documents />;
+});
+
+function DirectoryPanel() {
+  const host = useModuleHost();
+  const t = useModuleTranslation(dictionary);
+  const [dir, setDir] = useState("");
+  const listing = useModuleQuery<Listing>("list", { dir }, { placeholderData: undefined });
+  const entries = listing.data?.entries.filter(item => item.name !== ".trash") ?? [];
+  const browse = (item: Entry) => {
+    if (item.kind === "directory") return setDir(item.path);
+    const path = dir ? "/" + dir.split("/").map(encodeURIComponent).join("/") : "";
+    host.navigate(`/p/files/main${path}?${new URLSearchParams({ file: item.name })}`);
+  };
+  return <Stack>
+    {dir && <Button size="sm" variant="outline" onClick={() => setDir(dir.split("/").slice(0, -1).join("/"))}>{t("parent")}</Button>}
+    {listing.isPending && <StatusBanner title={t("loadingDirectory")} />}
+    {listing.isError && <Alert>{t("directoryError")} <Button size="xs" onClick={() => void listing.refetch()}>{t("retry")}</Button></Alert>}
+    {listing.data && <SectionPanel title={dir || t("root")} count={entries.length} flush>
+      {entries.length ? <ul className="ui-item-list">{entries.map(item => <li key={item.path}>
+        <ItemRow icon={item.kind === "directory" ? <Folder size={15} /> : <FileText size={15} />} title={item.name} onClick={() => browse(item)} />
+      </li>)}</ul> : <StatusBanner title={t("emptyDirectory")} />}
+      {listing.data.truncated && <StatusBanner tone="warning" title={t("partialDirectory")} />}
+    </SectionPanel>}
+  </Stack>;
+}
+
+function Documents() {
   const t = useModuleTranslation(dictionary);
   const route = useModuleRoute();
   const host = useModuleHost();
@@ -101,6 +133,8 @@ export default defineChronaPage(function FilesPage() {
   const file = filename && !filename.includes("/") ? [...route.segments, filename].join("/") : "";
   const view = route.query.get("view") === "source" ? "source" : "preview";
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(!file);
+  const [filter, setFilter] = useState("");
+  useEffect(() => setFilter(""), [dir]);
   const [draft, setDraft] = useState<string>();
   const [baseline, setBaseline] = useState<string>();
   const [conflict, setConflict] = useState(false);
@@ -164,7 +198,8 @@ export default defineChronaPage(function FilesPage() {
   const content = document.data?.content;
   const image = !!document.data?.mime && raster.test(document.data.mime);
   const markdown = /\.(md|markdown|mdx)$/i.test(file);
-  const entries = (listing.data?.entries ?? []).filter(item => item.name !== ".trash");
+  const term = filter.trim().toLocaleLowerCase();
+  const entries = (listing.data?.entries ?? []).filter(item => item.name !== ".trash" && item.name.toLocaleLowerCase().includes(term));
 
   const save = async () => {
     if (draft === undefined || pending || conflict) return;
@@ -201,7 +236,7 @@ export default defineChronaPage(function FilesPage() {
 
   return <SplitWorkspace sidebarLabel={directory} mainLabel={t("content")} mobileSidebarOpen={mobileSidebarOpen}
     onMobileSidebarOpenChange={setMobileSidebarOpen}
-    breadcrumb={dir || undefined} sidebar={<Stack>
+    breadcrumb={dir || t("root")} sidebar={<Stack className="files-directory">
       {dir && <nav aria-label={t("directoryPath")} className="row">
         <Button size="xs" variant="ghost" disabled={pending} onClick={() => open("", true)}>{t("root")}</Button>
         {crumbs.map((part, index) => <Button key={index} size="xs" variant="ghost" disabled={index === crumbs.length - 1 || pending}
@@ -215,6 +250,7 @@ export default defineChronaPage(function FilesPage() {
       {uploading && <StatusBanner title={t("uploading")} />}
       {uploadError && <Alert>{t("uploadError")} {uploadError}</Alert>}
       {listing.data?.parent != null && <Button size="sm" variant="outline" disabled={pending} onClick={() => open(listing.data!.parent!, true)}>{t("parent")}</Button>}
+      <Input type="search" aria-label={t("filter")} placeholder={t("filter")} value={filter} onChange={event => setFilter(event.target.value)} />
       {listing.isPending && <StatusBanner title={t("loadingDirectory")} />}
       {listing.isError && <Alert>{t("directoryError")} <Button size="xs" onClick={() => void listing.refetch()}>{t("retry")}</Button></Alert>}
       {listing.data && (entries.length ? <SectionPanel title={directory} count={entries.length} flush>
@@ -222,7 +258,7 @@ export default defineChronaPage(function FilesPage() {
           {entries.map(item => {
             const isDirectory = item.kind === "directory";
             const Icon = isDirectory ? Folder : FileText;
-            return <li key={item.path}>
+            return <li key={item.path} aria-current={item.path === file ? "page" : undefined}>
               <ItemRow
                 icon={<Icon size={15} aria-hidden="true" />}
                 title={item.name}
@@ -232,7 +268,7 @@ export default defineChronaPage(function FilesPage() {
             </li>;
           })}
         </ul>
-      </SectionPanel> : <StatusBanner title={t("emptyDirectory")} />)}
+      </SectionPanel> : <StatusBanner title={t(term ? "noMatches" : "emptyDirectory")} />)}
       {listing.data?.truncated && <StatusBanner tone="warning" title={t("partialDirectory")} />}
     </Stack>}>
     {file && <WorkspaceHeader title={name} subtitle={dir ? file : undefined}>
@@ -250,7 +286,7 @@ export default defineChronaPage(function FilesPage() {
         />}
       </Stack>
     </WorkspaceHeader>}
-    <ScrollArea label={t("fileContent")}><PageShell width="full"><Stack>
+    <ScrollArea label={t("fileContent")}><PageShell width="full"><Stack className="files-content">
       {!file ? <StatusBanner title={t("selectFile")} /> : <>
         {document.isPending && <StatusBanner title={t("loadingFile")} />}
         {document.isError && <Alert>{t("fileError")} <Button size="xs" onClick={() => void document.refetch()}>{t("retry")}</Button></Alert>}
@@ -273,4 +309,4 @@ export default defineChronaPage(function FilesPage() {
       </>}
     </Stack></PageShell></ScrollArea>
   </SplitWorkspace>;
-});
+}

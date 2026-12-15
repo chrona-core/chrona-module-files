@@ -7,3 +7,7 @@ export const PAGE = {
   layout: "workspace",
   tools: ["list","read","write","delete"], transfer: { tool: "file-transfer" }, javascript, css,
 };
+export const SIDEBAR = {
+  id: "sidebar", title: PAGE.title, localizations: PAGE.localizations, surface: "inline",
+  match: { slot: "workspace.sidebar" }, tools: ["list"], javascript, css,
+};

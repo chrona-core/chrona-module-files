@@ -65,8 +65,9 @@ try {
   failRegistration = false;
   assert.equal((await activate()).error, undefined);
   const registrations = module.calls.filter((call: { params: { target?: string } }) => targetName(call.params.target) === "web.page-set");
-  assert.equal(registrations.length, 4);
-  assert.ok(registrations.every((call: { params: { args: { id: string } } }) => call.params.args.id === "main"));
+  assert.deepEqual(registrations.map(call => call.params.args.id), ["main", "sidebar", "main", "sidebar", "main", "main", "sidebar"]);
+  assert.deepEqual(registrations[1]!.params.args.tools, ["list"]);
+  assert.equal(registrations[1]!.params.args.transfer, undefined);
 } finally { await module.stop(); }
 
 function targetName(raw: unknown): string {

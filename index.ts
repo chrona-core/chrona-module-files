@@ -1,7 +1,7 @@
 import { on, onDisconnect, chrona, ModelError } from "chrona";
 import { boundedUpload, createHttpTransfers } from "chrona/transport";
 import { createFiles } from "./files";
-import { PAGE } from "./page";
+import { PAGE, SIDEBAR } from "./page";
 
 const files = createFiles(chrona.paths.content, chrona.paths.data);
 const transfers = createHttpTransfers();
@@ -19,7 +19,9 @@ on("tool", async event => {
 });
 // Register the documents page with web; a web without pages is not a fault: Chrona tells this module again when web changes.
 on("activated", async () => {
-  const registration = await chrona.call({ moduleId: chrona.dependencies["web"]!, tool: "page-set" }, PAGE);
-  if (registration && typeof registration === "object" && "error" in registration) throw new Error(`Page registration failed: ${String(registration.error)}`);
+  for (const page of [PAGE, SIDEBAR]) {
+    const registration = await chrona.call({ moduleId: chrona.dependencies["web"]!, tool: "page-set" }, page);
+    if (registration && typeof registration === "object" && "error" in registration) throw new Error(`Page registration failed: ${String(registration.error)}`);
+  }
   return {};
 });

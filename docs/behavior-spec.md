@@ -43,6 +43,8 @@
 
 ## 4. UI 与交互预期
 
+[WEB-070] 右栏仅使用 `list` 浏览目录，选择文件后跳转到独立页面。浏览器验证见 `../chrona-module-web/chat-viewport.browser-test.ts`。
+
 ### 4.1 必需状态覆盖
 
 | 状态 | 预期可见表现 | 主要操作 / 下一步 | 验证用例 |
