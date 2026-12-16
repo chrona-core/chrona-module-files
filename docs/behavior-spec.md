@@ -43,13 +43,13 @@
 
 ## 4. UI 与交互预期
 
-[WEB-070] 右栏仅使用 `list` 浏览目录，选择文件后跳转到独立页面。浏览器验证见 `../chrona-module-web/chat-viewport.browser-test.ts`。
+[WEB-070] 右栏标明 Chrona 文档库，打开时重新读取目录，可手动刷新，空库可跳转到文件应用上传，仅使用 `list` 浏览目录，选择文件后跳转到独立页面。浏览器验证见 `../chrona-module-web/chat-viewport.browser-test.ts`。
 
 ### 4.1 必需状态覆盖
 
 | 状态 | 预期可见表现 | 主要操作 / 下一步 | 验证用例 |
 | :--- | :--- | :--- | :--- |
-| **空态 (Empty)** | `This directory is empty.`；无文件选择时 `Select a file from the sidebar to view its content.` | 浏览目录或返回上一级；没有页面内新建引导 | `Manual` 待补（FILES-010） |
+| **空态 (Empty)** | `This directory is empty.`；无文件选择时 `Select a file from the sidebar to view its content.` | 空库提示上传和项目文件引用方式，子目录可返回上一级 | `Manual` 待补（FILES-010） |
 | **加载态 (Loading)** | `Loading directory…` / `Loading file…` | 等待列表或正文返回 | `Manual` 待补（FILES-010） |
 | **错误态 (Error)** | `Could not load directory.` / `Could not load file.`；变更失败 `The operation failed. Try again.`；内容冲突明确告知 | Retry；保存冲突时复制草稿、取消编辑、重新核对 | `Manual` 待补（FILES-010/011/012） |
 | **等待态 (Waiting)** | 回收及放弃草稿确认；保存待处理时正文只读、导航和相关操作受限，表单保存状态可见 | 确认或取消危险操作；等待变更返回 | `Manual` 待补（FILES-011/012） |

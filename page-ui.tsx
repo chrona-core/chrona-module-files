@@ -4,7 +4,7 @@ import {
   SplitWorkspace, Stack, StatusBanner, StickyFormBar, Textarea, WorkspaceHeader,
   defineChronaPage, useConfirmation, useModuleHost, useModuleMutation, useModuleQuery, useModuleRoute, useModuleTranslation, useUnsavedChanges,
 } from "@chrona/web-ui";
-import { Folder, FileText } from "lucide-react";
+import { Folder, FileText, RefreshCw } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: string };
 type Listing = { parent: string | null; entries: Entry[]; truncated?: boolean };
@@ -23,6 +23,11 @@ const dictionary = {
     content: "Content",
     directoryPath: "Directory path",
     root: "Root",
+    library: "Chrona documents",
+    refresh: "Refresh directory",
+    emptyLibrary: "No documents yet",
+    libraryHint: "Upload a file to this library. To reference project files, type @ in a chat with a working directory.",
+    openFiles: "Open Files to upload",
     parent: "Parent directory",
     loadingDirectory: "Loading directory…",
     directoryError: "Could not load directory.",
@@ -64,6 +69,11 @@ const dictionary = {
     content: "正文",
     directoryPath: "目录路径",
     root: "根目录",
+    library: "Chrona 文档库",
+    refresh: "刷新目录",
+    emptyLibrary: "文档库暂无文件",
+    libraryHint: "上传文件后会显示在这里。要引用项目文件，请在对话中输入 @ 浏览已绑定的工作目录。",
+    openFiles: "打开文件应用上传",
     parent: "上一级",
     loadingDirectory: "正在读取目录…",
     directoryError: "读取目录失败。",
@@ -104,7 +114,7 @@ function DirectoryPanel() {
   const host = useModuleHost();
   const t = useModuleTranslation(dictionary);
   const [dir, setDir] = useState("");
-  const listing = useModuleQuery<Listing>("list", { dir }, { placeholderData: undefined });
+  const listing = useModuleQuery<Listing>("list", { dir }, { placeholderData: undefined, staleTime: 0 });
   const entries = listing.data?.entries.filter(item => item.name !== ".trash") ?? [];
   const browse = (item: Entry) => {
     if (item.kind === "directory") return setDir(item.path);
@@ -115,10 +125,14 @@ function DirectoryPanel() {
     {dir && <Button size="sm" variant="outline" onClick={() => setDir(dir.split("/").slice(0, -1).join("/"))}>{t("parent")}</Button>}
     {listing.isPending && <StatusBanner title={t("loadingDirectory")} />}
     {listing.isError && <Alert>{t("directoryError")} <Button size="xs" onClick={() => void listing.refetch()}>{t("retry")}</Button></Alert>}
-    {listing.data && <SectionPanel title={dir || t("root")} count={entries.length} flush>
+    {listing.data && <SectionPanel title={dir || t("library")} count={entries.length} flush
+      action={<Button size="icon-sm" variant="ghost" aria-label={t("refresh")} title={t("refresh")} disabled={listing.isFetching} onClick={() => void listing.refetch()}><RefreshCw size={15} /></Button>}>
       {entries.length ? <ul className="ui-item-list">{entries.map(item => <li key={item.path}>
         <ItemRow icon={item.kind === "directory" ? <Folder size={15} /> : <FileText size={15} />} title={item.name} onClick={() => browse(item)} />
-      </li>)}</ul> : <StatusBanner title={t("emptyDirectory")} />}
+      </li>)}</ul> : dir ? <StatusBanner title={t("emptyDirectory")} /> : <Stack>
+        <StatusBanner title={t("emptyLibrary")}>{t("libraryHint")}</StatusBanner>
+        <Button size="sm" variant="outline" onClick={() => host.navigate("/p/files/main")}>{t("openFiles")}</Button>
+      </Stack>}
       {listing.data.truncated && <StatusBanner tone="warning" title={t("partialDirectory")} />}
     </SectionPanel>}
   </Stack>;
@@ -268,7 +282,8 @@ function Documents() {
             </li>;
           })}
         </ul>
-      </SectionPanel> : <StatusBanner title={t(term ? "noMatches" : "emptyDirectory")} />)}
+      </SectionPanel> : term || dir ? <StatusBanner title={t(term ? "noMatches" : "emptyDirectory")} />
+        : <StatusBanner title={t("emptyLibrary")}>{t("libraryHint")}</StatusBanner>)}
       {listing.data?.truncated && <StatusBanner tone="warning" title={t("partialDirectory")} />}
     </Stack>}>
     {file && <WorkspaceHeader title={name} subtitle={dir ? file : undefined}>
