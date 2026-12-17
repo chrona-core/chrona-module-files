@@ -18,7 +18,7 @@ on("tool", async event => {
   throw new ModelError("invalid", "Invalid file transfer action");
 });
 // Register the documents page with web; a web without pages is not a fault: Chrona tells this module again when web changes.
-on("activated", async () => {
+on("register", async () => {
   for (const page of [PAGE, SIDEBAR]) {
     const registration = await chrona.call({ moduleId: chrona.dependencies["web"]!, tool: "page-set" }, page);
     if (registration && typeof registration === "object" && "error" in registration) throw new Error(`Page registration failed: ${String(registration.error)}`);

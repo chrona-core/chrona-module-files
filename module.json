@@ -3,7 +3,8 @@
   "description": "Browse, read, write and organize documents; inspect and restore file history.",
   "entry": "index.ts",
   "content": true,
-  "activated": true,
+  "register": true,
+  "registrationKeys": { "web.page-set": ["main", "sidebar"] },
   "uses": [
     "web.page-set"
   ],

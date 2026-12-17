@@ -45,7 +45,7 @@ try {
   assert.deepEqual(await tool("list", { dir: "a/b" }), { dir: "a/b", parent: "a", entries: [{ name: "c.md", kind: "file", path: "a/b/c.md" }], truncated: false });
   assert.deepEqual(module.calls, []);
   // On activation the documents page is registered with web.
-  assert.equal((await module.send({ trigger: { kind: "activated", id: "activated", firedAt: now }, now, params: {} })).error, undefined);
+  assert.equal((await module.send({ trigger: { kind: "register", id: "register", firedAt: now }, now, params: {} })).error, undefined);
   const registered = module.calls.find((call: { method: string; params: { target: string } }) => targetName(call.params.target) === "web.page-set");
   assert.equal(registered.params.args.id, "main");
   assert.equal(registered.params.args.title, meta.title);
@@ -58,10 +58,10 @@ try {
   assert.equal(registered.params.args.icon, meta.icon);
   assert.ok(page.imports.some(entry => entry.path === "@chrona/web-ui"));
   assert.ok(page.imports.every(entry => ["@chrona/web-ui", "react", "react/jsx-runtime", "lucide-react"].includes(entry.path)));
-  const activate = () => module.send({ trigger: { kind: "activated", id: "activated", firedAt: now }, now, params: {} });
+  const activate = () => module.send({ trigger: { kind: "register", id: "register", firedAt: now }, now, params: {} });
   assert.equal((await activate()).error, undefined);
   failRegistration = true;
-  assert.ok((await activate()).error, "Failed registration must reach the existing activated retry mechanism");
+  assert.ok((await activate()).error, "Failed registration must reach the registration retry mechanism");
   failRegistration = false;
   assert.equal((await activate()).error, undefined);
   const registrations = module.calls.filter((call: { params: { target?: string } }) => targetName(call.params.target) === "web.page-set");
