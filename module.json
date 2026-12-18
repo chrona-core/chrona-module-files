@@ -1,4 +1,13 @@
 {
+  "manifestVersion": 1,
+  "version": "0.1.0",
+  "provides": {
+    "documents": "1.0.0"
+  },
+  "requires": {
+    "kernel.lifecycle": "^1.1.0",
+    "web.pages": "^1.0.0"
+  },
   "name": "files",
   "description": "Browse, read, write and organize documents; inspect and restore file history.",
   "entry": "index.ts",
@@ -18,6 +27,7 @@
   "tools": [
     {
       "name": "file-transfer",
+      "contract": "documents",
       "description": "Grant Web one authenticated upload or download for an application file reference.",
       "visibility": [
         "modules"
@@ -172,6 +182,7 @@
     },
     {
       "name": "read",
+      "contract": "documents",
       "description": "Read text (truncated to fit); binary files return size and MIME only.",
       "examples": [
         {
