@@ -89,6 +89,7 @@
   ],
   "build": {
     "commands": [
+      "bun install --frozen-lockfile --ignore-scripts --linker hoisted --backend=copyfile",
       "bun build-ui.ts"
     ],
     "toolchain": "bun 1.4.5",
