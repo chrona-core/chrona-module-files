@@ -1,0 +1,13 @@
+.files-related { height:auto; max-width:100%; padding:0; }
+.files-related img { max-width:100%; max-height:65dvh; object-fit:contain; }
+.files-content .preview-image { height: min(62dvh, 680px); }
+.preview-page { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: .75rem; }
+.preview-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.preview-path { flex: 1; min-width: 10ch; overflow-wrap: anywhere; }
+.preview-lines { min-height: 0; flex: 1; overflow: auto; margin: 0; border: 1px solid var(--border); border-radius: .5rem; font-size: .875rem; }
+.preview-line { display: flex; min-width: max-content; }
+.preview-line > span { flex: 0 0 5ch; text-align: right; margin-inline-end: 1ch; color: var(--muted); user-select: none; }
+.preview-line.marked { background: var(--accent-soft); }
+.preview-image { flex: 1; min-height: min(25rem, 55dvh); overflow: hidden; }
+.preview-directory { overflow: auto; }
+.preview-directory .ui-picker-viewport { max-height: min(38rem, 65dvh); }

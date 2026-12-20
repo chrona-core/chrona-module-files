@@ -2,14 +2,36 @@
   "name": "chrona-files",
   "private": true,
   "devDependencies": {
-    "fast-check": "3.23.2",
     "@types/bun": "1.3.14",
-    "typescript": "5.9.3",
     "@types/react": "19.2.2",
+    "fast-check": "3.23.2",
+    "lucide-react": "1.75.0",
+    "playwright": "1.65.2",
     "react": "19.2.0",
-    "lucide-react": "1.75.0"
+    "typescript": "5.9.3"
+  },
+  "chronaPageSharedChunks": true,
+  "chronaPageVendorStyles": ["@open-file-viewer/core/style.css"],
+  "chronaPageVendorJavascript": {
+    "@open-file-viewer/core/lite": ["createViewer", "imagePlugin"],
+    "codemirror": ["basicSetup", "EditorView"],
+    "@codemirror/lang-markdown": ["markdown"],
+    "@codemirror/lang-javascript": ["javascript"],
+    "@codemirror/lang-json": ["json"],
+    "@codemirror/merge": ["unifiedMergeView"]
   },
   "scripts": {
+    "build": "bun build-ui.ts",
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/view": "6.44.3",
+    "@open-file-viewer/core": "1.0.0",
+    "codemirror": "6.0.2",
+    "pdfjs-dist": "4.10.38"
   }
 }

@@ -6,27 +6,92 @@
     "build-ui.ts",
     "bun.lock",
     "files.bun.test.ts",
+    "integration/files-root.fixture.ts",
     "files.ts",
     "index.ts",
     "meta.json",
     "module.json",
     "package.json",
     "page-ui.tsx",
+    "editor.tsx",
+    "preview.tsx",
+    "preview.css",
+    "open-with.tsx",
     "page.ts",
     "test.ts",
     "tsconfig.json"
   ],
   "artifacts": [
     {
-      "path": "page-bundle.js",
-      "sha256": "5e91f5fe49da81f3a6cbe9cd23ff4870bb3182c03d417d4d2bf762b21183054b"
+      "path": "dist/page.css",
+      "sha256": "01a7dc7fc5520bc1c3fd4b13772959244f13d08f6661022847d5e10e983bd346"
+    },
+    {
+      "path": "dist/page.js",
+      "sha256": "8e790421b015b9e0ee765dcf6102477a1f7ef103349927554028443dfe984a36"
+    },
+    {
+      "path": "dist/page.vendor.css",
+      "sha256": "313cbd294a2908f535dce658727a76c841631652875de3b89c5358a1adf991b4"
+    },
+    {
+      "path": "dist/vendor-0.js",
+      "sha256": "ba4696d62232aca9cb30c9340c01cb0cfa8b23f6af6a3c0d8de9d5d924597722"
+    },
+    {
+      "path": "dist/vendor-1.js",
+      "sha256": "87f5c654e821e5c4eb3960bd4302ed79a6cc6b5f859e8d17f2ba2f0f99413fc7"
+    },
+    {
+      "path": "dist/vendor-10.js",
+      "sha256": "4c86bc691276dfaeafc92b2cc524467c3171fed4d2769c029b146417a03d0424"
+    },
+    {
+      "path": "dist/vendor-11.js",
+      "sha256": "5ee7b5e47614650700d03c21e3103ee59a74e28a492d04fe7a5c7263372c0494"
+    },
+    {
+      "path": "dist/vendor-12.js",
+      "sha256": "ae0326bb69ea968ec521b18dfad8c4603109c93ed1a3615212daca1fa98d129f"
+    },
+    {
+      "path": "dist/vendor-2.js",
+      "sha256": "30f2022f87dc70aed74e1e85a0d4e8b084e0ad24645a9ded5c978a950b73adca"
+    },
+    {
+      "path": "dist/vendor-3.js",
+      "sha256": "39574344aa83a4c938a59e220af177016fd37cca2beca9632f1ae01331ae17dd"
+    },
+    {
+      "path": "dist/vendor-4.js",
+      "sha256": "ac83249f5cf028c62991401d364b92a0d7be6a57f461d95d8ea5021de053ecb5"
+    },
+    {
+      "path": "dist/vendor-5.js",
+      "sha256": "bcc1b4412ead9a12b0140e8dfede8ec4d67bac4307ee95341335fafd36dda26d"
+    },
+    {
+      "path": "dist/vendor-6.js",
+      "sha256": "2d4f00d09a52f7f020efa13b5d18f2de9ae97db6b86b7d2c34ab42e808461f6d"
+    },
+    {
+      "path": "dist/vendor-7.js",
+      "sha256": "b0d0cd4adaee871e42a9405b7b04f4b0ff55a34756ec300012367a6b2a749c0a"
+    },
+    {
+      "path": "dist/vendor-8.js",
+      "sha256": "9126c4e29688d74767b81a8d6d63e8e26313f1d8947fe12ca254b9986f64ac4e"
+    },
+    {
+      "path": "dist/vendor-9.js",
+      "sha256": "906472f92a35d7bfc809499df7ba16ee44fcc0dde0294d3b163d877cb6c4cb11"
     }
   ],
   "build": {
     "commands": [
       "bun build-ui.ts"
     ],
-    "toolchain": "bun 1.4.2",
+    "toolchain": "bun 1.4.5",
     "target": "bun (shared Web page)"
   }
 }

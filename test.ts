@@ -18,6 +18,8 @@ async function tool(id: string, args: Record<string, unknown> = {}) {
 try {
   assert.deepEqual(await tool("write", { path: "notes/report.txt", content: "first" }), { ok: true });
   assert.equal((await tool("read", { path: "notes/report.txt" })).content, "first");
+  assert.match((await tool('write',{path:'notes/report.txt',content:'lost update',expectedContent:'stale'})).error,/changed/);
+  assert.equal((await tool('read',{path:'notes/report.txt'})).content,'first');
   const first = (await tool("history", { path: "notes/report.txt" })).versions[0].version;
   assert.deepEqual(await tool("write", { path: "notes/report.txt", content: "second" }), { ok: true });
   assert.equal((await tool("history", { path: "notes/report.txt" })).versions.length, 2);
@@ -51,13 +53,13 @@ try {
   assert.equal(registered.params.args.title, meta.title);
   assert.equal(registered.params.args.description, meta.descriptionEn);
   assert.deepEqual(registered.params.args.localizations, { "zh-CN": { title: meta.titleZh, description: meta.description } });
-  assert.deepEqual(registered.params.args.tools, ["list", "read", "write", "delete"]);
+  assert.deepEqual(registered.params.args.tools, ["list", "read", "write", "delete", "move", "history", "restore"]);
   const page = new Bun.Transpiler({ loader: "js" }).scan(registered.params.args.javascript);
   assert.ok(page.exports.includes("default"));
   assert.equal(registered.params.args.layout, "workspace");
   assert.equal(registered.params.args.icon, meta.icon);
   assert.ok(page.imports.some(entry => entry.path === "@chrona/web-ui"));
-  assert.ok(page.imports.every(entry => ["@chrona/web-ui", "react", "react/jsx-runtime", "lucide-react"].includes(entry.path)));
+  assert.ok(page.imports.every(entry => ["@chrona/web-ui", "react", "react/jsx-runtime", "lucide-react"].includes(entry.path) || /^\.\/vendor-\d+\.js$/.test(entry.path)));
   const activate = () => module.send({ trigger: { kind: "register", id: "register", firedAt: now }, now, params: {} });
   assert.equal((await activate()).error, undefined);
   failRegistration = true;
@@ -65,7 +67,8 @@ try {
   failRegistration = false;
   assert.equal((await activate()).error, undefined);
   const registrations = module.calls.filter((call: { params: { target?: string } }) => targetName(call.params.target) === "web.page-set");
-  assert.deepEqual(registrations.map(call => call.params.args.id), ["main", "sidebar", "main", "sidebar", "main", "main", "sidebar"]);
+  assert.deepEqual(registrations.map(call => call.params.args.id), ["main", "sidebar", "preview", "main", "sidebar", "preview", "main", "main", "sidebar", "preview"]);
+  assert.equal(registrations[2]!.params.args.match.slot, 'chat.file-preview');
   assert.deepEqual(registrations[1]!.params.args.tools, ["list"]);
   assert.equal(registrations[1]!.params.args.transfer, undefined);
 } finally { await module.stop(); }

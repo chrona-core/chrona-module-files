@@ -83,15 +83,13 @@ test('Files rejects generated noncanonical paths before writing to disk', async 
 });
 
 if (process.platform !== 'win32') {
-  // An external POSIX filename can contain a literal backslash. list exposes it, but read rejects its path.
-  test.todo('Files only lists paths that read can address', async () => {
+  // An external POSIX filename can contain a literal backslash. Our paths cannot.
+  test('Files only lists paths that read can address', async () => {
     await withFilesRoot(async ({ content, data }) => {
       const files = createFiles(content, data);
       await fs.writeFile(join(content, 'outside\\name.txt'), 'external');
       const result = await files.tool('list', {}, at) as { entries: { path: string }[] };
-      for (const entry of result.entries) {
-        expect(await files.tool('read', { path: entry.path }, at)).toMatchObject({ content: 'external' });
-      }
+      expect(result.entries).toEqual([]);
     });
   });
 }

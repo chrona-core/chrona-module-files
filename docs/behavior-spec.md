@@ -12,7 +12,11 @@
 ## 1. 职责范围与非目标
 
 - **职责范围**：本应用文档区域的列表、文本读取和写入、移动、回收、历史和恢复工具，以及 Web 文档浏览和编辑工作区。
-- **明确非目标（Out of Scope）**：执行节点文件预览归 File Viewer；Web 页面目前仅绑定 `list/read/write/delete`，移动、历史及恢复由工具提供。永久删除、网页新建文档或历史管理界面无公开实现。
+- **明确非目标（Out of Scope）**：执行节点写入、永久删除及第三方脚本隔离。
+
+## 统一 Files 0.2
+
+[FILES-101 至 105](../../chrona-design/files.md) 由 `page-ui.tsx`、`editor.tsx`、`open-with.tsx`、`preview.tsx` 实现。`test.ts` 核对三入口注册及内容冲突。VIEWER-001 由注册测试覆盖，VIEWER-002 至 010 由 `test/page.bun.test.ts` 和 `test/preview-model.bun.test.ts` 覆盖目录、权限、定位、图片缩放和取消。Web 的 `integration/files-unified.browser-test.ts` 验证编辑与关联，`chat-viewport.browser-test.ts` 验证正文图片。节点只读，文档库编辑限完整文本。关联存放在当前浏览器。
 
 ## 2. 核心功能预期表现表
 
@@ -27,11 +31,11 @@
 | FILES-007 | 已获得非删除历史版本 ID | `files.restore` | 恢复选定版本原始字节到指定路径，返回 `{ok:true}`，记录恢复前后版本 | 无效或删除标记版本返回 `{error:"Version not found"}`；已删除文件可恢复，失败不会阻止后续有效调用 | `Unit` `files.bun.test.ts` — `concurrent mutations preserve complete file bytes and history with one content write per success`；`Integration` `integration/files-runtime.bun.test.ts` — `Files SDK preserves commit order, snapshots an external write once, and restores its bytes after restart` | `tested` |
 | FILES-008 | 同一应用收到多个文档变更请求 | 并发写入、移动、删除或恢复 | 成功请求按执行顺序产生完整文档内容和历史；外部内容变更在下次修改时保存一次 | 失败请求后可继续接受变更；没有事务回滚所有 I/O 部分失败的证据，未知结果需核对内容和历史 | `Unit` `files.bun.test.ts` — `concurrent mutations preserve complete file bytes and history with one content write per success`；`Integration` `integration/files-runtime.bun.test.ts` — 两个 `Files SDK` 用例 | `tested` |
 | FILES-009 | 应用已激活并绑定 Web | 通知 `register` | 向 Web 注册 `main` 和 `sidebar`，主页面标题“文档”，工具为 list/read/write/delete | 登记错误传给内核，允许独立重试 | SDK `test.ts`，内核 `KERNEL-208` | `tested` |
-| FILES-010 | 用户进入文档页 | 浏览目录或选择文件 | 根/上一级/面包屑导航，隐藏 `.trash`，文件名及内容可见；Markdown 支持预览/源码切换 | 无选择显示引导，空目录提示，目录及文件加载失败均有重试；截断目录提示，二进制或截断正文无法编辑 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-010]`） | `tested` |
+| FILES-010 | 用户进入文档页 | 浏览目录或选择文件 | 根/上一级/面包屑导航，可进入 `.trash`，文件名及内容可见；Markdown 支持预览/源码切换 | 无选择显示引导，空目录提示，目录及文件加载失败均有重试；截断目录提示，二进制或截断正文无法编辑 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-010]`） | `tested` |
 | FILES-011 | 选中完整可编辑文本 | 编辑、保存、取消或切换文件 | 保存前重新读当前正文；与基线一致时保存草稿，成功回到查看态并刷新；有未保存修改时切换/取消需确认 | 草稿保存期间只读且阻止切换；基线变更/截断时提示复制草稿、取消编辑再核对；写失败显示重试提示。前置核对与写之间仍可能有其他变更，缺原子条件写保证 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-011]`） | `tested` |
 | FILES-012 | 文件已选中且不在编辑中 | 更多操作 → 移到回收站 | 用户确认后调用删除，成功清空选择并刷新目录 | 取消确认不删除；失败提示操作失败，等待时禁用对应操作 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-012]`） | `tested` |
 | FILES-013 | 调用公开文档工具 | 请求非法路径或遇文件系统错误 | 文档限定在应用区域，错误以 `error` 字段返回（最多 1000 字符），记录 `files/tool_failed` 及原因，变更失败另有 `mutation_failed` | 不安全路径/文件失败；未识别工具返回错误。日志内容尚缺专门断言 | `Unit` `files.bun.test.ts` — `Files rejects generated noncanonical paths before writing to disk`；`integration/builtin-files.bun.test.ts` — `files rejects unsafe paths, links, oversized output; caps persisted versions and restores after restart` | `tested` |
-| FILES-014 | 文档目录有由外部创建的文件名 | `files.list` 后按返回路径 `files.read` | 列表中的文件路径均可以通过读取工具定位 | 当前实现可能列出不能被读取工具接受的外部名称；需统一路径合同 | `Unit` `files.bun.test.ts` — `Files only lists paths that read can address`（`test.todo`） | `planned` |
+| FILES-014 | 文档目录有由外部创建的文件名 | `files.list` 后按返回路径 `files.read` | 列表中的文件路径均可以通过读取工具定位 | 跳过非法名称及过长路径 | `Unit` `files.bun.test.ts` — `Files only lists paths that read can address` | `tested` |
 
 ## 3. 模块级不变量与状态转换
 
@@ -39,7 +43,7 @@
 - `FILES-010` 至 `FILES-012`：读取 → 查看 → 编辑 → 保存前核对 → 保存或冲突提示；未保存修改需确认放弃，回收操作需用户确认。当前工具调用没有独立审批状态。
 - 阶段 5 浏览器用例验证 2 MiB 文件经 Files 页面流式上传、下载并逐字节一致，以及子目录深链接、刷新和浏览器返回。Web 宿主测试覆盖匿名、跨源、错误应用引用及过期页面 revision 的拒绝。[浏览器用例](../../chrona-module-web/integration/files-workspace.browser-test.ts) · [Web 行为表](../../chrona-module-web/docs/behavior-spec.md#23-应用页面登记资源隔离与文件预览)
 - **关联全局不变量**：[系统不变量](../../Chrona/docs/specs/invariants.md)中的 `INV-003`、`INV-010`、`INV-022`。
-- **验证缺口**：未运行已有测试。工具清单、安装和基础工具合同另见 `integration/manifest-examples.bun.test.ts` 的 `Files capability examples match its input and output contracts`、`integration/builtin-files.bun.test.ts` 的 `files fresh workspace: explicit external installation, owner tools, history and trash`。目录 16 KiB 截断和隐藏条目缺专项断言；路径合同 TODO 见 FILES-014；部分 I/O 失败后的历史一致性及结构化日志缺验证。实时 SDK 测试 `files real SDK process registers and reads/writes content` 依赖运行环境，可能被跳过。所有文档 UI 和布局均待验证。
+- **验证缺口**：工具清单、安装和基础工具合同另见 `integration/manifest-examples.bun.test.ts` 的 `Files capability examples match its input and output contracts`、`integration/builtin-files.bun.test.ts` 的 `files fresh workspace: explicit external installation, owner tools, history and trash`。目录 16 KiB 截断和隐藏条目缺专项断言；部分 I/O 失败后的历史一致性及结构化日志缺验证。实时 SDK 测试 `files real SDK process registers and reads/writes content` 依赖运行环境，可能被跳过。所有文档 UI 和布局均待验证。
 
 ## 4. UI 与交互预期
 

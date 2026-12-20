@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "provides": {
     "documents": "1.0.0"
   },
@@ -13,7 +13,7 @@
   "entry": "index.ts",
   "content": true,
   "register": true,
-  "registrationKeys": { "web.page-set": ["main", "sidebar"] },
+  "registrationKeys": { "web.page-set": ["main", "sidebar", "preview"] },
   "uses": [
     "web.page-set"
   ],
@@ -315,7 +315,8 @@
           },
           "content": {
             "type": "string"
-          }
+          },
+          "expectedContent": {"type":"string", "description":"Only save if the complete original text still matches."}
         },
         "required": [
           "path",

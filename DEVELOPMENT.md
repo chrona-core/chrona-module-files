@@ -2,4 +2,6 @@
 
 本仓库维护应用源码及应用私有测试。Chrona 主仓只提供通用 kernel、宿主、CLI、SDK 与合同；不再保存应用源码、应用共享业务包或固定应用副本。应用间组合测试放在拥有者的 `integration/`，使用同级 `chrona-module-*` checkout；通用 kernel/宿主测试依赖使用同级 `Chrona/` checkout。这些路径用于开发组合，不是自动安装或运行应用的入口。
 
-本轮仅迁移/编辑源码并做文件、导入、JSON 与 diff 静态检查；没有构建、编译、测试、lint、typecheck、安装、模型/服务调用、提交或推送。`vendor/`、既有运行/浏览器制品、`bun.lock`、`chrona-material.json`、材料 hash/pin 未因本轮源码修改而重算，旧制品不能证明这些修改已生效。后续发行须在授权构建后生成真实制品、锁与材料记录。
+使用同级 Web SDK 构建。运行 `bun run build` 同步 dist 和材料摘要，`bun run typecheck` 核对前后端。CodeMirror 多入口依赖共享状态，要求启用支持 chronaPageSharedChunks 的 Web 构建器。预览工具继续使用 Provider 授权。
+
+指定 CHRONA_TEST_CHROME 后运行 `bun test test/ files.bun.test.ts integration/manifest-examples.bun.test.ts`。在 Web 仓运行 `bun integration/files-unified.browser-test.ts` 及 `bun run test:browser integration/files-workspace.browser-test.ts`。运行 test.ts 时提供隔离的 CHRONA_CONTENT、CHRONA_DATA 和可执行的 CHRONA_PROCESS_HELPER。

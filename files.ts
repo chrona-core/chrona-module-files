@@ -119,7 +119,7 @@ class FilesRuntime {
     let truncated = false;
     for (const name of (await readdir(await this.target(dir))).sort()) {
       // Never expose .git or follow links, including links to other content areas.
-      if (name === ".git") continue;
+      if (name === ".git" || name.includes("\\") || (dir ? dir.length + 1 : 0) + name.length > 2000) continue;
       const info = await lstat(join(this.root, dir, name));
       if (info.isSymbolicLink() || (!info.isFile() && !info.isDirectory()) || (info.isFile() && info.nlink !== 1)) continue;
       entries.push({ name, kind: info.isDirectory() ? "directory" : "file", path: dir ? `${dir}/${name}` : name });
@@ -152,6 +152,10 @@ class FilesRuntime {
   }
   private async write(path: string, args: ToolArgs, at: string) {
     if (typeof args.content !== "string") throw new Error("content must be a string");
+    if (args.expectedContent !== undefined) {
+      const original = await this.read(path);
+      if (!('content' in original) || !('truncated' in original) || original.truncated || original.content !== args.expectedContent) throw new Error('Document changed');
+    }
     await this.record(path, at); await this.put(path, Buffer.from(args.content)); await this.record(path, at);
     return { ok: true };
   }

@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import {
   Alert, AttachmentChip, Button, CodeBlock, Input, ItemRow, Markdown, PageShell, RowActionMenu, ScrollArea, SectionPanel,
-  SplitWorkspace, Stack, StatusBanner, StickyFormBar, Textarea, WorkspaceHeader,
+  SplitWorkspace, Stack, StatusBanner, StickyFormBar, Dialog, useLocale, WorkspaceHeader,
   defineChronaPage, useConfirmation, useModuleHost, useModuleMutation, useModuleQuery, useModuleRoute, useModuleTranslation, useUnsavedChanges,
 } from "@chrona/web-ui";
+import { Editor } from './editor';
+import { OpenWith } from './open-with';
+import PreviewPage, { ImagePreview } from './preview';
 import { Folder, FileText, RefreshCw } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: string };
@@ -107,7 +110,8 @@ const dictionary = {
 };
 
 export default defineChronaPage(function FilesPage() {
-  return useModuleHost().id === "sidebar" ? <DirectoryPanel /> : <Documents />;
+  const {id} = useModuleHost();
+  return id === 'preview' ? <PreviewPage/> : id === 'sidebar' ? <DirectoryPanel /> : <Library/>;
 });
 
 function DirectoryPanel() {
@@ -138,7 +142,41 @@ function DirectoryPanel() {
   </Stack>;
 }
 
+function Pdf({url,name}:{url:string; name:string}) {
+  const [src,setSrc] = useState('');
+  const zh = useLocale()==='zh-CN';
+  useEffect(()=>{
+    const ctrl = new AbortController();
+    let object = '';
+    void fetch(url,{signal:ctrl.signal}).then(async response=>{
+      if(!response.ok) throw new Error();
+      const bytes = await response.blob();
+      if(!ctrl.signal.aborted) setSrc(object=URL.createObjectURL(bytes.slice(0,bytes.size,'application/pdf')));
+    }).catch(()=>{if(!ctrl.signal.aborted)setSrc('error');});
+    return ()=>{ctrl.abort();if(object)URL.revokeObjectURL(object);};
+  },[url]);
+  if(src==='error')return <Alert>{zh?'无法预览 PDF':'Cannot preview PDF'}</Alert>;
+  return src ? <iframe title={name} src={src}/> : <StatusBanner title={zh?'加载中…':'Loading…'}/>;
+}
+
+function Library() {
+  const {query,navigate} = useModuleRoute();
+  const zh = useLocale() === 'zh-CN';
+  const providerId = query.get('provider'), path = query.get('folder');
+  if (!providerId || !path) return <Documents/>;
+  let run;
+  try { run = JSON.parse(query.get('run') ?? 'null') ?? undefined; } catch { return <Alert>{zh?'无效的执行记录':'Invalid run'}</Alert>; }
+  return <ScrollArea label={path}><PageShell><Stack>
+    <Button variant="outline" onClick={()=>navigate([], {query:new URLSearchParams()})}>{zh?'返回文档库':'Back to library'}</Button>
+    <PreviewPage key={query.toString()} source={{providerId,path,run}}/>
+  </Stack></PageShell></ScrollArea>;
+}
+
 function Documents() {
+  const zh = useLocale()==='zh-CN';
+  const [action,act] = useState<'new'|'move'|'history'>();
+  const [target,setTarget] = useState('');
+  const [zoom,setZoom] = useState<string>();
   const t = useModuleTranslation(dictionary);
   const route = useModuleRoute();
   const host = useModuleHost();
@@ -160,7 +198,10 @@ function Documents() {
   const [checking, setChecking] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
-  const pending = checking || write.isPending || trash.isPending || uploading;
+  const history = useModuleQuery<{versions:{version:string;at:string;deleted:boolean;size:number}[]}>('history',{path:file},{enabled:!!file && action==='history',placeholderData:undefined});
+  const move = useModuleMutation('move');
+  const restore = useModuleMutation('restore');
+  const pending = move.isPending || restore.isPending || checking || write.isPending || trash.isPending || uploading;
   const editing = draft !== undefined;
   const dirty = editing && draft !== baseline;
   useUnsavedChanges(dirty || pending);
@@ -174,6 +215,7 @@ function Documents() {
     setDraft(undefined);
     setConflict(false);
     setUploadError("");
+    act(undefined); setZoom(undefined);
     setMobileSidebarOpen(!file);
     write.reset();
     trash.reset();
@@ -211,9 +253,20 @@ function Documents() {
   const name = file.split("/").at(-1) ?? file;
   const content = document.data?.content;
   const image = !!document.data?.mime && raster.test(document.data.mime);
+  const url = file ? host.fileUrl('files/'+file) : '';
+  const mime = document.data?.mime ?? '';
+  const renderImage = (src:string,alt:string) => {
+    const parts = dir ? dir.split('/') : [];
+    for (const part of src.split('/')) {
+      if (part === '..') { if (!parts.pop()) return alt; }
+      else if (part && part !== '.') parts.push(part);
+    }
+    const path = parts.join('/');
+    return <Button type="button" variant="ghost" className="files-related" onClick={()=>setZoom(path)}><img src={host.fileUrl('files/'+path)} alt={alt || path}/></Button>;
+  };
   const markdown = /\.(md|markdown|mdx)$/i.test(file);
   const term = filter.trim().toLocaleLowerCase();
-  const entries = (listing.data?.entries ?? []).filter(item => item.name !== ".trash" && item.name.toLocaleLowerCase().includes(term));
+  const entries = (listing.data?.entries ?? []).filter(item => item.name !== '.trash' && item.name.toLocaleLowerCase().includes(term));
 
   const save = async () => {
     if (draft === undefined || pending || conflict) return;
@@ -225,7 +278,7 @@ function Documents() {
       setConflict(true);
       return;
     }
-    write.mutate({ path: file, content: draft }, { onSuccess: async () => {
+    write.mutate({ path: file, content: draft, expectedContent:baseline }, { onSuccess: async () => {
       setDraft(undefined);
       await document.refetch();
     } });
@@ -256,11 +309,40 @@ function Documents() {
         {crumbs.map((part, index) => <Button key={index} size="xs" variant="ghost" disabled={index === crumbs.length - 1 || pending}
           onClick={() => open(crumbs.slice(0, index + 1).join("/"), true)}>{part}</Button>)}
       </nav>}
+      {!dir && listing.data?.entries.some(item=>item.name==='.trash') && <Button size="sm" variant="ghost" disabled={pending} onClick={()=>open('.trash',true)}>{zh?'回收站':'Trash'}</Button>}
+      <Button size="sm" variant="outline" disabled={pending || editing} onClick={()=>{act('new');setTarget('');}}>{zh?'新建文档':'New document'}</Button>
       <Input type="file" label={t("upload")} disabled={pending} onChange={event => {
         const selected = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
         if (selected) void upload(selected);
       }} />
+      {action && <Dialog open title={action==='new'?(zh?'新建文档':'New document'):action==='move'?(zh?'移动或重命名':'Move or rename'):(zh?'历史版本':'History')} onClose={()=>{if(!pending)act(undefined);}}>
+        <Stack>
+          {action==='history' ? <>
+            {history.isPending && <StatusBanner title={t('loadingFile')}/>}
+            {history.data?.versions.length===0 && <StatusBanner title={zh?'没有历史版本':'No history'}/>}
+            {history.data?.versions.slice().reverse().map(v=><ItemRow key={v.version} title={v.at} subtitle={v.deleted?(zh?'已删除':'Deleted'):v.size+' B'}
+              primaryAction={!v.deleted && <Button variant="outline" disabled={pending} onClick={async()=>{
+                const label = zh?'恢复':'Restore';
+                if(await confirm({title:label,message:name+' · '+v.at,action:label})) restore.mutate({path:file,version:v.version},{onSuccess:()=>{act(undefined);void document.refetch();}});
+              }}>{zh?'恢复':'Restore'}</Button>}/>)}</> :
+            <form className="ui-stack" aria-label={action==='new'?(zh?'新建文档':'New document'):(zh?'移动或重命名':'Move or rename')} onSubmit={async e=>{
+              e.preventDefault();if(!target || pending)return;
+              if(action==='new') {
+                if (target.includes('/') || target.includes('\\')) return;
+                await upload(new File([''],target,{type:'text/plain'}));
+                act(undefined);
+              } else move.mutate({from:file,to:target},{onSuccess:()=>{
+                act(undefined);void listing.refetch(); const parts=target.split('/'); const next=parts.pop()!;
+                route.navigate(parts,{query:new URLSearchParams({file:next})});
+              }});
+            }}>
+              <Input label={action==='new'?(zh?'文件名':'File name'):(zh?'文档库相对路径':'Library path')} required value={target} onChange={e=>setTarget(e.target.value)}/>
+              <Button type="submit" disabled={pending || !target || (action==='new' && /[\\/]/.test(target))}>{t('save')}</Button>
+            </form>}
+          {(move.isError || restore.isError || history.isError) && <Alert>{t('operationError')}</Alert>}
+        </Stack>
+      </Dialog>}
       {uploading && <StatusBanner title={t("uploading")} />}
       {uploadError && <Alert>{t("uploadError")} {uploadError}</Alert>}
       {listing.data?.parent != null && <Button size="sm" variant="outline" disabled={pending} onClick={() => open(listing.data!.parent!, true)}>{t("parent")}</Button>}
@@ -297,21 +379,25 @@ function Documents() {
         {!editing && document.data?.truncated && document.data.mime?.startsWith("text/") && <a href={host.fileUrl(`files/${file}`)} target="_blank" rel="noopener">{t("openText")}</a>}
         {!editing && document.data && <RowActionMenu
           label={t("fileActions", { name })}
-          items={[{ label: t("trash"), danger: true, disabled: pending, onClick: () => void moveToTrash() }]}
+          items={[{label:zh?'移动或重命名':'Move or rename', disabled: pending, onClick:()=>{act('move');setTarget(file);}},
+            {label:zh?'历史版本':'History',disabled:pending,onClick:()=>act('history')},
+            { label: t("trash"), danger: true, disabled: pending, onClick: () => void moveToTrash() }]}
         />}
       </Stack>
     </WorkspaceHeader>}
     <ScrollArea label={t("fileContent")}><PageShell width="full"><Stack className="files-content">
+      {zoom && <Dialog open title={zoom} onClose={()=>setZoom(undefined)}><ImagePreview file={{name:zoom,url:host.fileUrl('files/'+zoom)}}/></Dialog>}
       {!file ? <StatusBanner title={t("selectFile")} /> : <>
         {document.isPending && <StatusBanner title={t("loadingFile")} />}
         {document.isError && <Alert>{t("fileError")} <Button size="xs" onClick={() => void document.refetch()}>{t("retry")}</Button></Alert>}
         {(write.isError || trash.isError) && <Alert>{t("operationError")}</Alert>}
-        {image && <img src={host.fileUrl(`files/${file}`)} alt={name} />}
-        {document.data && content === undefined && !image && <StatusBanner tone="warning" title={t("noTextPreview")} />}
+
         {document.data?.truncated && <StatusBanner tone="warning" title={t("partialFile")} />}
         {conflict && <Alert>{t("changedFile")}</Alert>}
-        {editing ? <form className="ui-stack" onSubmit={event => { event.preventDefault(); void save(); }}>
-          <Textarea label={t("editor")} rows={16} value={draft} onChange={event => setDraft(event.target.value)} readOnly={pending} />
+        {editing ? <form className="ui-stack" aria-label={t('editor')} onSubmit={event => { event.preventDefault(); void save(); }}>
+          <OpenWith key={file+'-edit'} name={name} mime={mime} text={draft} onChange={setDraft}>
+            <Editor name={name} label={t('editor')} value={draft} change={setDraft} baseline={baseline ?? ''} pending={pending} renderImage={renderImage}/>
+          </OpenWith>
           <StickyFormBar
             dirty={dirty && !conflict}
             saving={write.isPending}
@@ -320,7 +406,11 @@ function Documents() {
             discardLabel={t("cancel")}
             onDiscard={() => void cancelEditing()}
           />
-        </form> : content !== undefined && (markdown && view === "preview" ? <Markdown content={content} /> : <CodeBlock code={content} />)}
+        </form> : document.data && <OpenWith key={file} name={name} mime={mime} url={url} text={content}>
+          {image ? <ImagePreview key={file} file={{name,url}}/> : mime.startsWith('audio/') ? <audio controls src={url}/> : mime.startsWith('video/') ? <video controls src={url}/> :
+           mime === 'application/pdf' ? <Pdf key={file} url={url} name={name}/> : content !== undefined ?
+           (markdown && view === 'preview' ? <Markdown content={content} renderImage={renderImage}/> : <CodeBlock code={content}/>) : <StatusBanner tone="warning" title={t('noTextPreview')}/>}
+        </OpenWith>}
       </>}
     </Stack></PageShell></ScrollArea>
   </SplitWorkspace>;

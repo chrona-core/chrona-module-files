@@ -1,0 +1,29 @@
+.files-directory { min-block-size: 0; overflow-y: auto; gap: 8px; align-content: start; }
+.files-directory .ui-control { min-inline-size: 0; max-inline-size: 100%; }
+.files-directory .ui-item-list { min-inline-size: 0; }
+.files-directory .ui-item-row { min-block-size: 38px; padding: 5px 8px; }
+.files-directory [aria-current="page"] { background: var(--surface-tint); box-shadow: inset 3px 0 var(--accent); }
+.files-directory .ui-item-title { font-size: 13.5px; }
+.files-content { inline-size: min(100%, 60rem); margin-inline: auto; padding: 12px clamp(12px, 2vw, 24px); }
+.files-content img { max-inline-size: 100%; block-size: auto; }
+@media (pointer: coarse) { .files-directory .ui-item-row { min-block-size: 44px; } }
+.files-content :is(video,audio,iframe) { width:100%; max-width:100%; }
+.files-content iframe { height:65dvh; border:none; }
+.files-content .cm-editor { min-height:16rem; max-height:60dvh; border:1px solid var(--border); color:inherit }
+.files-content .cm-gutters { background:var(--surface-tint); color:inherit }
+.files-content .cm-scroller { overflow:auto; }
+.files-edit {display:grid; gap:1rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));}
+.files-edit > * {min-width:0; overflow-wrap:anywhere}
+.files-related { height:auto; max-width:100%; padding:0; }
+.files-related img { max-width:100%; max-height:65dvh; object-fit:contain; }
+.files-content .preview-image { height: min(62dvh, 680px); }
+.preview-page { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: .75rem; }
+.preview-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.preview-path { flex: 1; min-width: 10ch; overflow-wrap: anywhere; }
+.preview-lines { min-height: 0; flex: 1; overflow: auto; margin: 0; border: 1px solid var(--border); border-radius: .5rem; font-size: .875rem; }
+.preview-line { display: flex; min-width: max-content; }
+.preview-line > span { flex: 0 0 5ch; text-align: right; margin-inline-end: 1ch; color: var(--muted); user-select: none; }
+.preview-line.marked { background: var(--accent-soft); }
+.preview-image { flex: 1; min-height: min(25rem, 55dvh); overflow: hidden; }
+.preview-directory { overflow: auto; }
+.preview-directory .ui-picker-viewport { max-height: min(38rem, 65dvh); }

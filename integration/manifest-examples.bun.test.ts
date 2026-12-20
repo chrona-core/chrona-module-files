@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { moduleManifestSchema } from "@chrona/contracts/steward";
+import { moduleManifestSchema } from "../../Chrona/packages/contracts/src/steward";
 import { moduleToolExampleError } from "../../Chrona/packages/kernel/src/modules/module-tool-contract";
 
 test("Files capability examples match its input and output contracts", async () => {
