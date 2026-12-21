@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert, AttachmentChip, Button, CodeBlock, Input, ItemRow, Markdown, PageShell, RowActionMenu, ScrollArea, SectionPanel,
   SplitWorkspace, Stack, StatusBanner, StickyFormBar, Dialog, useLocale, WorkspaceHeader,
@@ -292,6 +292,7 @@ function Documents() {
   const write = useModuleMutation("write");
   const trash = useModuleMutation("delete");
   const [checking, setChecking] = useState(false);
+  const uploadInput = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const history = useModuleQuery<{versions:{version:string;at:string;deleted:boolean;size:number}[]}>('history',{path:file},{enabled:!!file && action==='history',placeholderData:undefined});
@@ -426,7 +427,8 @@ function Documents() {
       {!dir && listing.data?.entries.some(item=>item.name==='.trash') && <Button size="sm" variant="ghost" disabled={pending} onClick={()=>open('.trash',true)}>{zh?'回收站':'Trash'}</Button>}
       <Button size="sm" variant="outline" disabled={pending || editing} onClick={()=>{act('new');setTarget('');}}>{zh?'新建文档':'New document'}</Button>
       <Button size="sm" variant="outline" disabled={pending || editing} onClick={()=>{act('folder');setTarget('');}}>{titles.folder}</Button>
-      <Input type="file" label={t("upload")} disabled={pending} onChange={event => {
+      <Button size="sm" variant="outline" disabled={pending} onClick={() => uploadInput.current?.click()}>{t("upload")}</Button>
+      <input hidden ref={uploadInput} type="file" disabled={pending} onChange={event => {
         const selected = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
         if (selected) void upload(selected);

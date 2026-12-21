@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { OpenWith } from './open-with';
-import { Alert, Button, FilterablePicker, Input, Markdown, StatusBanner, useLocale, useModuleHost } from '@chrona/web-ui';
+import { Alert, Button, Table, FilterablePicker, Input, Markdown, StatusBanner, useLocale, useModuleHost } from '@chrona/web-ui';
 
 export function Pdf({url,name}:{url:string; name:string}) {
   const [src,setSrc] = useState('');
@@ -70,9 +70,7 @@ export function StructuredText({ name, text, children }: {name:string; text:stri
       <Input type="search" aria-label={zh?'筛选表格':'Filter rows'} value={filter} onChange={event=>{setFilter(event.target.value);setPage(0);}}/>
       {filtered.length>100 && <div className="preview-actions"><Button disabled={!page} onClick={()=>setPage(page-1)}>{zh?'上一页':'Previous'}</Button>
         {page+1} / {Math.ceil(filtered.length/100)}<Button disabled={(page+1)*100>=filtered.length} onClick={()=>setPage(page+1)}>{zh?'下一页':'Next'}</Button></div>}
-      <div className="files-grid-scroll"><table><thead><tr>{rows[0].map((cell,i)=><th key={i} scope="col">{cell}</th>)}</tr></thead>
-        <tbody>{filtered.slice(page*100,page*100+100).map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody>
-      </table></div></> : <pre className="preview-lines">{formatted}</pre>}
+      <div className="files-grid-scroll"><Table columns={rows[0]} rows={filtered.slice(page * 100, page * 100 + 100)} /></div></> : <pre className="preview-lines">{formatted}</pre>}
   </>;
 }
 
