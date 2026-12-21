@@ -6,14 +6,14 @@
   },
   "requires": {
     "kernel.lifecycle": "^1.1.0",
-    "web.pages": "^1.0.0"
+    "web.pages": "^1.1.0"
   },
   "name": "files",
   "description": "Browse, read, write and organize documents; inspect and restore file history.",
   "entry": "index.ts",
   "content": true,
   "register": true,
-  "registrationKeys": { "web.page-set": ["main", "sidebar", "preview"] },
+  "registrationKeys": { "web.page-set": ["main", "sidebar", "preview", "workspace"] },
   "uses": [
     "web.page-set"
   ],
@@ -321,6 +321,144 @@
         "required": [
           "path",
           "content"
+        ]
+      }
+    },
+    {
+      "name": "copy",
+      "agentTool": false,
+      "visibility": ["owner"],
+      "description": "Copy a document to a new library path without overwriting.",
+      "examples": [
+        {
+          "args": {
+            "from": "notes.txt",
+            "to": "copy.txt"
+          },
+          "result": {
+            "ok": true
+          }
+        }
+      ],
+      "sideEffects": [
+        "Copy a document to a new library path without overwriting."
+      ],
+      "errors": [
+        {
+          "code": "error",
+          "description": "The source is missing, a path is unsafe, or the destination already exists.",
+          "recovery": "List both directories, then choose an existing source and unused destination."
+        }
+      ],
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "ok"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Source file or directory path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."
+          },
+          "to": {
+            "type": "string",
+            "description": "Destination path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
+      }
+    },
+    {
+      "name": "mkdir",
+      "agentTool": false,
+      "visibility": ["owner"],
+      "description": "Create a new document folder without overwriting.",
+      "examples": [
+        {
+          "args": {
+            "path": "reports"
+          },
+          "result": {
+            "ok": true
+          }
+        }
+      ],
+      "sideEffects": [
+        "Create a new document folder without overwriting."
+      ],
+      "errors": [
+        {
+          "code": "error",
+          "description": "The source is missing, a path is unsafe, or the destination already exists.",
+          "recovery": "List both directories, then choose an existing source and unused destination."
+        }
+      ],
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            },
+            "required": [
+              "ok"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "New relative folder path under the document library."
+          }
+        },
+        "required": [
+          "path"
         ]
       }
     },

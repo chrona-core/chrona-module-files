@@ -40,12 +40,9 @@ test('valid preview selections round-trip through Web, local metadata and revisi
         return;
       }
       const expected = { kind: entry.kind, path, name: filename, mime: entry.mime, size: entry.bytes.byteLength, revision: expect.any(String) };
-      if (entry.kind === 'binary') {
-        expect(metadata).toEqual(expected);
-        return;
-      }
-      expect(metadata).toEqual({ ...expected, url: expect.stringMatching(/^\/api\/web\/file-preview\/[a-f0-9-]{36}$/) });
+      expect(metadata).toEqual({ ...expected, expires:expect.any(Number), url: expect.stringMatching(/^\/api\/web\/file-preview\/[a-f0-9-]{36}$/) });
       const content = await fixture.handle(get(metadata.url));
+      if(entry.kind==='binary')expect(content.headers.get('content-disposition')).toBe('attachment');
       expect(content.status).toBe(200);
       expect(Buffer.from(await content.arrayBuffer())).toEqual(entry.bytes);
       expect(fixture.inspections.at(-1)).toEqual({ providerId, query: 'preview', version: 1,

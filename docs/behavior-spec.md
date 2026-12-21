@@ -16,7 +16,11 @@
 
 ## 统一 Files 0.2
 
-[FILES-101 至 105](../../chrona-design/files.md) 由 `page-ui.tsx`、`editor.tsx`、`open-with.tsx`、`preview.tsx` 实现。`test.ts` 核对三入口注册及内容冲突。VIEWER-001 由注册测试覆盖，VIEWER-002 至 010 由 `test/page.bun.test.ts` 和 `test/preview-model.bun.test.ts` 覆盖目录、权限、定位、图片缩放和取消。Web 的 `integration/files-unified.browser-test.ts` 验证编辑与关联，`chat-viewport.browser-test.ts` 验证正文图片。节点只读，文档库编辑限完整文本。关联存放在当前浏览器。
+[FILES-101 至 105](../../chrona-design/files.md) 由 `page-ui.tsx`、`editor.tsx`、`open-with.tsx`、`preview.tsx` 实现。`test.ts` 核对四入口注册及内容冲突。VIEWER-001 由注册测试覆盖，VIEWER-002 至 010 由 `test/page.bun.test.ts` 和 `test/preview-model.bun.test.ts` 覆盖目录、权限、定位、图片缩放和取消。Web 的 `integration/files-unified.browser-test.ts` 验证编辑与关联，`chat-viewport.browser-test.ts` 验证正文图片。节点只读，文档库编辑限完整文本。关联存放在当前浏览器。
+
+[FILES-106] Web 只向 Files 工作区页面交付本栏目录与文件输入。打开文件、固定、切换分屏和关闭不弹出预览框，千行目录保持虚拟列表。见 Web 的 chat-viewport.browser-test.ts。
+
+[FILES-107] 项目按节点匹配，Run 读取不放宽为节点读取；文档目录和复制排他创建，用户可另存草稿。项目导航、CSV 引号与筛选、目录创建见 Web 的 integration/files-unified.browser-test.ts；来源与覆盖保护见 file-preview.bun.test.ts 和 files.bun.test.ts。未声明写入的节点只读，Office 未验收。
 
 ## 2. 核心功能预期表现表
 
@@ -32,7 +36,7 @@
 | FILES-008 | 同一应用收到多个文档变更请求 | 并发写入、移动、删除或恢复 | 成功请求按执行顺序产生完整文档内容和历史；外部内容变更在下次修改时保存一次 | 失败请求后可继续接受变更；没有事务回滚所有 I/O 部分失败的证据，未知结果需核对内容和历史 | `Unit` `files.bun.test.ts` — `concurrent mutations preserve complete file bytes and history with one content write per success`；`Integration` `integration/files-runtime.bun.test.ts` — 两个 `Files SDK` 用例 | `tested` |
 | FILES-009 | 应用已激活并绑定 Web | 通知 `register` | 向 Web 注册 `main` 和 `sidebar`，主页面标题“文档”，工具为 list/read/write/delete | 登记错误传给内核，允许独立重试 | SDK `test.ts`，内核 `KERNEL-208` | `tested` |
 | FILES-010 | 用户进入文档页 | 浏览目录或选择文件 | 根/上一级/面包屑导航，可进入 `.trash`，文件名及内容可见；Markdown 支持预览/源码切换 | 无选择显示引导，空目录提示，目录及文件加载失败均有重试；截断目录提示，二进制或截断正文无法编辑 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-010]`） | `tested` |
-| FILES-011 | 选中完整可编辑文本 | 编辑、保存、取消或切换文件 | 保存前重新读当前正文；与基线一致时保存草稿，成功回到查看态并刷新；有未保存修改时切换/取消需确认 | 草稿保存期间只读且阻止切换；基线变更/截断时提示复制草稿、取消编辑再核对；写失败显示重试提示。前置核对与写之间仍可能有其他变更，缺原子条件写保证 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-011]`） | `tested` |
+| FILES-011 | 选中完整可编辑文本 | 编辑、保存、取消或切换文件 | 按完整路径保留标签、草稿与基线，关闭脏标签、取消编辑或离开文档库先确认。保存时重读并提交 expectedContent | 保存期间只读且阻止切换；冲突保留草稿；目录操作不得移动编辑中的子项 | `Browser` `integration/files-workspace.browser-test.ts`、`integration/files-unified.browser-test.ts` | `tested` |
 | FILES-012 | 文件已选中且不在编辑中 | 更多操作 → 移到回收站 | 用户确认后调用删除，成功清空选择并刷新目录 | 取消确认不删除；失败提示操作失败，等待时禁用对应操作 | `Browser` [Files workspace](../../chrona-module-web/integration/files-workspace.browser-test.ts)（`[FILES-012]`） | `tested` |
 | FILES-013 | 调用公开文档工具 | 请求非法路径或遇文件系统错误 | 文档限定在应用区域，错误以 `error` 字段返回（最多 1000 字符），记录 `files/tool_failed` 及原因，变更失败另有 `mutation_failed` | 不安全路径/文件失败；未识别工具返回错误。日志内容尚缺专门断言 | `Unit` `files.bun.test.ts` — `Files rejects generated noncanonical paths before writing to disk`；`integration/builtin-files.bun.test.ts` — `files rejects unsafe paths, links, oversized output; caps persisted versions and restores after restart` | `tested` |
 | FILES-014 | 文档目录有由外部创建的文件名 | `files.list` 后按返回路径 `files.read` | 列表中的文件路径均可以通过读取工具定位 | 跳过非法名称及过长路径 | `Unit` `files.bun.test.ts` — `Files only lists paths that read can address` | `tested` |
@@ -47,7 +51,7 @@
 
 ## 4. UI 与交互预期
 
-[WEB-070] 右栏标明 Chrona 文档库，打开时重新读取目录，可手动刷新，空库可跳转到文件应用上传，仅使用 `list` 浏览目录，选择文件后跳转到独立页面。浏览器验证见 `../chrona-module-web/chat-viewport.browser-test.ts`。
+[WEB-070] 非 Chat 的文档侧栏标明 Chrona 文档库，打开时重新读取目录，可手动刷新，空库可跳转到文件应用上传，仅使用 `list` 浏览目录，选择文件后跳转到独立页面。浏览器验证见 `../chrona-module-web/chat-viewport.browser-test.ts`。
 
 ### 4.1 必需状态覆盖
 

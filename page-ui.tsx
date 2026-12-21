@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert, AttachmentChip, Button, CodeBlock, Input, ItemRow, Markdown, PageShell, RowActionMenu, ScrollArea, SectionPanel,
   SplitWorkspace, Stack, StatusBanner, StickyFormBar, Dialog, useLocale, WorkspaceHeader,
   defineChronaPage, useConfirmation, useModuleHost, useModuleMutation, useModuleQuery, useModuleRoute, useModuleTranslation, useUnsavedChanges,
 } from "@chrona/web-ui";
+import { WorkspaceExplorer } from './workspace-tree';
+import type { WorkspaceInput } from '@chrona/web-ui';
 import { Editor } from './editor';
 import { OpenWith } from './open-with';
-import PreviewPage, { ImagePreview } from './preview';
-import { Folder, FileText, RefreshCw } from "lucide-react";
+import PreviewPage, { ImagePreview, Pdf, StructuredText } from './preview';
+import { Folder, FileText, RefreshCw, X } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: string };
 type Listing = { parent: string | null; entries: Entry[]; truncated?: boolean };
@@ -110,7 +112,11 @@ const dictionary = {
 };
 
 export default defineChronaPage(function FilesPage() {
-  const {id} = useModuleHost();
+  const {id, props} = useModuleHost();
+  if (id === 'workspace') {
+    const input = props.input as WorkspaceInput;
+    return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage source={input.file}/>;
+  }
   return id === 'preview' ? <PreviewPage/> : id === 'sidebar' ? <DirectoryPanel /> : <Library/>;
 });
 
@@ -142,21 +148,58 @@ function DirectoryPanel() {
   </Stack>;
 }
 
-function Pdf({url,name}:{url:string; name:string}) {
-  const [src,setSrc] = useState('');
+type Shortcut = { providerId?:string; path:string; host?:string; project?:string; binding?:string };
+function Sources({ current, disabled }: {current?:Shortcut; disabled:boolean}) {
+  const {moduleId} = useModuleHost();
+  const route = useModuleRoute();
   const zh = useLocale()==='zh-CN';
+  const storage = 'files.sources.'+moduleId;
+  const [roots,setRoots] = useState<Shortcut[]>([]);
+  const [error,setError] = useState(false);
+  const [visible,show] = useState(false);
+  const [saved,setSaved] = useState<{recent:Shortcut[];favorites:Shortcut[]}>(()=>{
+    try {
+      const value=JSON.parse(localStorage.getItem(storage) ?? 'null');
+      if(Array.isArray(value?.recent) && Array.isArray(value?.favorites)) return value;
+    } catch { /* Optional local history. */ }
+    return {recent:[],favorites:[]};
+  });
   useEffect(()=>{
-    const ctrl = new AbortController();
-    let object = '';
-    void fetch(url,{signal:ctrl.signal}).then(async response=>{
-      if(!response.ok) throw new Error();
-      const bytes = await response.blob();
-      if(!ctrl.signal.aborted) setSrc(object=URL.createObjectURL(bytes.slice(0,bytes.size,'application/pdf')));
-    }).catch(()=>{if(!ctrl.signal.aborted)setSrc('error');});
-    return ()=>{ctrl.abort();if(object)URL.revokeObjectURL(object);};
-  },[url]);
-  if(src==='error')return <Alert>{zh?'无法预览 PDF':'Cannot preview PDF'}</Alert>;
-  return src ? <iframe title={name} src={src}/> : <StatusBanner title={zh?'加载中…':'Loading…'}/>;
+    if (!visible) return;
+    const controller=new AbortController();
+    setError(false);
+    void fetch('/api/web/file-roots',{signal:controller.signal}).then(async response=>{
+      if (!response.ok) throw Error();
+      const items=await response.json();
+      if (!controller.signal.aborted && Array.isArray(items)) setRoots(items);
+    }).catch(()=>{if(!controller.signal.aborted)setError(true);});
+    return ()=>controller.abort();
+  },[visible]);
+  const key=(entry:Shortcut)=>JSON.stringify([entry.providerId,entry.binding,entry.path]);
+  const selected=current && key(current);
+  useEffect(()=>{
+    if (current) setSaved(previous=>({...previous,recent:[current,...previous.recent.filter(item=>key(item)!==selected)].slice(0,20)}));
+  },[selected]);
+  useEffect(()=>{try{localStorage.setItem(storage,JSON.stringify(saved));}catch{/* Keep session state. */}},[storage,saved]);
+  const favorite=saved.favorites.some(item=>key(item)===selected);
+  const go=(item:Shortcut)=>{
+    if(item.providerId) {
+      if(!item.binding || !roots.some(root=>key(root)===key(item))){setError(true);return;}
+      route.navigate([],{query:new URLSearchParams({provider:item.providerId,folder:item.path,binding:item.binding})});
+    }
+    else {const parts=item.path.split('/');const file=parts.pop()!;route.navigate(parts,{query:new URLSearchParams({file})});}
+  };
+  return <Stack>
+    <Button size="sm" variant="outline" aria-expanded={visible} onClick={()=>show(!visible)}>{zh?'项目、工作区与最近打开':'Projects, workspaces and recent'}</Button>
+    {current && <Button size="sm" variant="ghost" aria-pressed={favorite} onClick={()=>setSaved({...saved,favorites:favorite?saved.favorites.filter(item=>key(item)!==selected):[current,...saved.favorites]})}>
+      {favorite?(zh?'取消收藏':'Remove favorite'):(zh?'收藏':'Favorite')}</Button>}
+    {visible && <>
+      {error && <Alert>{zh?'无法读取项目目录':'Cannot load project roots'}</Alert>}
+      {([ [zh?'项目':'Projects',roots.filter(item=>item.project)], [zh?'工作区':'Workspaces',roots.filter(item=>!item.project)],
+        [zh?'收藏':'Favorites',saved.favorites], [zh?'最近打开':'Recent',saved.recent] ] as const).map(([title,items])=>items.length>0 &&
+        <SectionPanel title={title} key={title}>{items.map(item=><ItemRow key={key(item)} title={item.project||item.path} subtitle={[item.host,item.providerId,item.project && item.path].filter(Boolean).join(' · ')} onClick={disabled?undefined:()=>go(item)}/>)}</SectionPanel>)}
+    </>}
+  </Stack>;
 }
 
 function Library() {
@@ -166,15 +209,55 @@ function Library() {
   if (!providerId || !path) return <Documents/>;
   let run;
   try { run = JSON.parse(query.get('run') ?? 'null') ?? undefined; } catch { return <Alert>{zh?'无效的执行记录':'Invalid run'}</Alert>; }
-  return <ScrollArea label={path}><PageShell><Stack>
-    <Button variant="outline" onClick={()=>navigate([], {query:new URLSearchParams()})}>{zh?'返回文档库':'Back to library'}</Button>
-    <PreviewPage key={query.toString()} source={{providerId,path,run}}/>
-  </Stack></PageShell></ScrollArea>;
+  return <Project key={query.toString()} providerId={providerId} path={path} run={run}/>;
 }
+
+function Project({providerId,path,run}:{providerId:string;path:string;run?:unknown}) {
+  const {query,navigate}=useModuleRoute();
+  const zh=useLocale()==='zh-CN';
+  const [root,setRoot]=useState<Shortcut|null>();
+  const [mobile,setMobile]=useState(false);
+  const [opened,setOpened]=useState<string[]>([]);
+  const [active,select]=useState('');
+  const scope=query.toString();
+  useEffect(()=>{
+    if(run)return;
+    const ctrl=new AbortController();
+    void fetch('/api/web/file-roots',{signal:ctrl.signal}).then(async response=>{
+      if(!response.ok)throw Error();
+      const roots:Shortcut[]=await response.json();
+      if(!ctrl.signal.aborted)setRoot(roots.find(item=>item.providerId===providerId && item.path===path && item.binding && item.binding===query.get('binding'))??null);
+    }).catch(()=>{if(!ctrl.signal.aborted)setRoot(null);});
+    return ()=>ctrl.abort();
+  },[scope]);
+  const back=<Button variant="outline" onClick={()=>navigate([], {query:new URLSearchParams()})}>{zh?'返回文档库':'Back to library'}</Button>;
+  if(!run && !root)return <Stack>{back}{root===null?<Alert>{zh?'节点或目录已变更，请从项目列表重新打开。':'Host or folder changed. Reopen from Projects.'}</Alert>:<StatusBanner title={zh?'加载中…':'Loading…'}/>}</Stack>;
+  const absolute=(relative:string)=>relative?path.replace(/[\\/]$/,'')+'/'+relative:path;
+  return <SplitWorkspace sidebarLabel={path} mainLabel={zh?'预览':'Preview'} breadcrumb={path} mobileSidebarOpen={mobile} onMobileSidebarOpenChange={setMobile}
+    sidebar={<div className="files-project">{back}{root && <Sources current={root} disabled={false}/>}
+      <WorkspaceExplorer slot="files.workspace" view="tree" root={path} scope={scope} label={root?.project||path}
+        list={async relative=>{
+          const response=await fetch('/api/web/file-preview',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({providerId,run,action:'list',path:absolute(relative)})});
+          if(!response.ok)throw Error(zh?'目录不可用':'Directory unavailable');
+          return response.json();
+        }} preview={relative=>{setOpened(old=>old.includes(relative)?old:[...old,relative]);select(relative);setMobile(false);}}/>
+    </div>}>
+    {!!opened.length && <div className="files-tabs">{opened.map(relative=><div key={relative}>
+      <Button size="sm" variant="ghost" title={relative} aria-pressed={active===relative} onClick={()=>select(relative)}>{relative.split('/').at(-1)}</Button>
+      <Button size="icon-sm" variant="ghost" aria-label={(zh?'关闭 ':'Close ')+relative} onClick={()=>{const next=opened.filter(item=>item!==relative);setOpened(next);if(active===relative)select(next.at(-1)??'');}}><X/></Button>
+    </div>)}</div>}
+    <ScrollArea label={path}><PreviewPage key={active} source={{providerId,path:absolute(active),run}}/></ScrollArea>
+  </SplitWorkspace>;
+}
+
+const keepsLibrary = (url:URL) => /^\/p\/files\/main(?:\/|$)/.test(url.pathname) && !url.searchParams.has('provider');
+type Edit = { draft:string; baseline:string; conflict:boolean };
 
 function Documents() {
   const zh = useLocale()==='zh-CN';
-  const [action,act] = useState<'new'|'move'|'history'>();
+  const [action,act] = useState<'new'|'folder'|'copy'|'saveAs'|'move'|'history'>();
+  const titles = {new:zh?'新建文档':'New document',folder:zh?'新建文件夹':'New folder',copy:zh?'复制文件':'Copy file',
+    saveAs:zh?'另存为':'Save as',move:zh?'移动或重命名':'Move or rename',history:zh?'历史版本':'History'};
   const [target,setTarget] = useState('');
   const [zoom,setZoom] = useState<string>();
   const t = useModuleTranslation(dictionary);
@@ -187,9 +270,22 @@ function Documents() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(!file);
   const [filter, setFilter] = useState("");
   useEffect(() => setFilter(""), [dir]);
-  const [draft, setDraft] = useState<string>();
-  const [baseline, setBaseline] = useState<string>();
-  const [conflict, setConflict] = useState(false);
+  const [folder,setFolder] = useState('');
+  const [afterMutation,setAfterMutation]=useState<string>();
+  const [tabs,setTabs] = useState<string[]>([]);
+  const [edits,setEdits] = useState(new Map<string,Edit>());
+  const {draft,baseline,conflict} = edits.get(file) ?? {};
+  const changeEdit = (value?:Edit,path=file) => setEdits(previous=>{
+    const next=new Map(previous);
+    if(value) next.set(path,value); else next.delete(path);
+    return next;
+  });
+  const setDraft = useCallback((draft:string) => setEdits(previous=>{
+    const current=previous.get(file);
+    return current ? new Map(previous).set(file,{...current,draft}) : previous;
+  }),[file]);
+  const under = (path:string,root:string) => path===root || path.startsWith(root+'/');
+  const hasEditor = (root:string) => [...edits.keys()].some(path=>under(path,root));
   const confirm = useConfirmation();
   const listing = useModuleQuery<Listing>("list", { dir }, { placeholderData: undefined });
   const document = useModuleQuery<Document>("read", { path: file }, { enabled: !!file, placeholderData: undefined });
@@ -200,11 +296,14 @@ function Documents() {
   const [uploadError, setUploadError] = useState("");
   const history = useModuleQuery<{versions:{version:string;at:string;deleted:boolean;size:number}[]}>('history',{path:file},{enabled:!!file && action==='history',placeholderData:undefined});
   const move = useModuleMutation('move');
+  const mkdir = useModuleMutation('mkdir');
+  const copy = useModuleMutation('copy');
   const restore = useModuleMutation('restore');
-  const pending = move.isPending || restore.isPending || checking || write.isPending || trash.isPending || uploading;
+  const pending = mkdir.isPending || copy.isPending || move.isPending || restore.isPending || checking || write.isPending || trash.isPending || uploading;
   const editing = draft !== undefined;
   const dirty = editing && draft !== baseline;
-  useUnsavedChanges(dirty || pending);
+  useUnsavedChanges([...edits.values()].some(edit=>edit.draft!==edit.baseline), keepsLibrary);
+  useUnsavedChanges(pending);
 
   const discard = () => !dirty || confirm({
     title: t("discardTitle"),
@@ -212,19 +311,31 @@ function Documents() {
     action: t("discard"), danger: true,
   });
   useEffect(() => {
-    setDraft(undefined);
-    setConflict(false);
+    if(file) setTabs(previous=>previous.includes(file)?previous:[...previous,file]);
+    setFolder('');
     setUploadError("");
     act(undefined); setZoom(undefined);
     setMobileSidebarOpen(!file);
     write.reset();
     trash.reset();
   }, [dir, file]);
-  useEffect(() => {
-    if (trash.isSuccess && trash.variables?.path === file) {
-      route.navigate(route.segments, { query: new URLSearchParams(), replace: true });
-    }
-  }, [trash.isSuccess, file]);
+  const selectTab = (path?:string) => {
+    if(!path) return route.navigate(route.segments,{query:new URLSearchParams()});
+    const parts=path.split('/'); const name=parts.pop()!;
+    route.navigate(parts,{query:new URLSearchParams({file:name})});
+    setMobileSidebarOpen(false);
+  };
+  useEffect(()=>{
+    if(!pending && afterMutation!==undefined){setAfterMutation(undefined);selectTab(afterMutation);}
+  },[pending,afterMutation]);
+  const closeTab = async (path:string) => {
+    const edit=edits.get(path);
+    if(pending || (edit && edit.draft!==edit.baseline && !await confirm({title:t('discardTitle'),message:path,action:t('discard'),danger:true})))return;
+    changeEdit(undefined,path);
+    const next=tabs.filter(item=>item!==path);
+    setTabs(next);
+    if(path===file)selectTab(next[Math.min(tabs.indexOf(path),next.length-1)]);
+  };
   const open = (path: string, directory: boolean) => {
     if (pending) return;
     if (directory) route.navigate(path ? path.split("/") : [], { query: new URLSearchParams() });
@@ -245,6 +356,7 @@ function Documents() {
     try {
       await host.uploadFile(`files/root${dir ? `/${dir}` : ""}`, selected);
       await listing.refetch();
+      return true;
     } catch (error) { setUploadError(error instanceof Error ? error.message : String(error)); }
     finally { setUploading(false); }
   }
@@ -275,11 +387,11 @@ function Documents() {
     setChecking(false);
     if (!current.isSuccess) return;
     if (current.data.truncated || current.data.content !== baseline) {
-      setConflict(true);
+      changeEdit({draft,baseline:baseline!,conflict:true});
       return;
     }
     write.mutate({ path: file, content: draft, expectedContent:baseline }, { onSuccess: async () => {
-      setDraft(undefined);
+      changeEdit();
       await document.refetch();
     } });
   };
@@ -287,16 +399,17 @@ function Documents() {
   const cancelEditing = async () => {
     if (pending) return;
     if (await discard()) {
-      setDraft(undefined);
-      setConflict(false);
+      changeEdit();
       write.reset();
     }
   };
 
-  const moveToTrash = async () => {
+  const moveToTrash = async (path=file) => {
     const action = t("trash");
-    if (!await confirm({ title: action, action, danger: true, message: t("trashMessage", { name }) })) return;
-    trash.mutate({ path: file }, { onSuccess: async () => {
+    if (hasEditor(path) || !await confirm({ title: action, action, danger: true, message: t("trashMessage", { name:path }) })) return;
+    trash.mutate({ path }, { onSuccess: async () => {
+      setTabs(previous=>previous.filter(item=>!under(item,path)));
+      if(under(file,path))setAfterMutation('');
       await listing.refetch();
     } });
   };
@@ -304,6 +417,7 @@ function Documents() {
   return <SplitWorkspace sidebarLabel={directory} mainLabel={t("content")} mobileSidebarOpen={mobileSidebarOpen}
     onMobileSidebarOpenChange={setMobileSidebarOpen}
     breadcrumb={dir || t("root")} sidebar={<Stack className="files-directory">
+      <Sources disabled={pending || editing} current={file && document.data && !file.startsWith('.trash/') ? {path:file} : undefined}/>
       {dir && <nav aria-label={t("directoryPath")} className="row">
         <Button size="xs" variant="ghost" disabled={pending} onClick={() => open("", true)}>{t("root")}</Button>
         {crumbs.map((part, index) => <Button key={index} size="xs" variant="ghost" disabled={index === crumbs.length - 1 || pending}
@@ -311,12 +425,14 @@ function Documents() {
       </nav>}
       {!dir && listing.data?.entries.some(item=>item.name==='.trash') && <Button size="sm" variant="ghost" disabled={pending} onClick={()=>open('.trash',true)}>{zh?'回收站':'Trash'}</Button>}
       <Button size="sm" variant="outline" disabled={pending || editing} onClick={()=>{act('new');setTarget('');}}>{zh?'新建文档':'New document'}</Button>
+      <Button size="sm" variant="outline" disabled={pending || editing} onClick={()=>{act('folder');setTarget('');}}>{titles.folder}</Button>
       <Input type="file" label={t("upload")} disabled={pending} onChange={event => {
         const selected = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
         if (selected) void upload(selected);
       }} />
-      {action && <Dialog open title={action==='new'?(zh?'新建文档':'New document'):action==='move'?(zh?'移动或重命名':'Move or rename'):(zh?'历史版本':'History')} onClose={()=>{if(!pending)act(undefined);}}>
+      {trash.isError && trash.variables?.path!==file && <Alert>{t('operationError')}</Alert>}
+      {action && <Dialog open title={titles[action]} onClose={()=>{if(!pending){act(undefined);setFolder('');}}}>
         <Stack>
           {action==='history' ? <>
             {history.isPending && <StatusBanner title={t('loadingFile')}/>}
@@ -326,21 +442,27 @@ function Documents() {
                 const label = zh?'恢复':'Restore';
                 if(await confirm({title:label,message:name+' · '+v.at,action:label})) restore.mutate({path:file,version:v.version},{onSuccess:()=>{act(undefined);void document.refetch();}});
               }}>{zh?'恢复':'Restore'}</Button>}/>)}</> :
-            <form className="ui-stack" aria-label={action==='new'?(zh?'新建文档':'New document'):(zh?'移动或重命名':'Move or rename')} onSubmit={async e=>{
+            <form className="ui-stack" aria-label={titles[action]} onSubmit={async e=>{
               e.preventDefault();if(!target || pending)return;
-              if(action==='new') {
-                if (target.includes('/') || target.includes('\\')) return;
-                await upload(new File([''],target,{type:'text/plain'}));
-                act(undefined);
-              } else move.mutate({from:file,to:target},{onSuccess:()=>{
-                act(undefined);void listing.refetch(); const parts=target.split('/'); const next=parts.pop()!;
-                route.navigate(parts,{query:new URLSearchParams({file:next})});
+              if(action==='new' || action==='saveAs' || action==='folder') {
+                if (/[\\/]/.test(target) || ['.','..','.git'].includes(target)) return;
+                if (action==='folder') {
+                  mkdir.mutate({path:dir ? dir+'/'+target : target},{onSuccess:()=>{act(undefined); void listing.refetch();}});
+                  return;
+                }
+                const ok = await upload(new File([action==='saveAs' ? draft ?? '' : ''],target,{type:'text/plain'}));
+                if(ok) act(undefined);
+              } else (action==='copy' ? copy : move).mutate({from:folder||file,to:target},{onSuccess:()=>{
+                act(undefined);void listing.refetch();setFolder('');
+                const from=folder||file;
+                if(action==='move')setTabs(previous=>[...new Set(previous.map(path=>under(path,from)?target+path.slice(from.length):path))]);
+                if(!folder)setAfterMutation(target);
               }});
             }}>
-              <Input label={action==='new'?(zh?'文件名':'File name'):(zh?'文档库相对路径':'Library path')} required value={target} onChange={e=>setTarget(e.target.value)}/>
+              <Input label={action!=='move' && action!=='copy'?(zh?'文件名':'File name'):(zh?'文档库相对路径':'Library path')} required value={target} onChange={e=>setTarget(e.target.value)}/>
               <Button type="submit" disabled={pending || !target || (action==='new' && /[\\/]/.test(target))}>{t('save')}</Button>
             </form>}
-          {(move.isError || restore.isError || history.isError) && <Alert>{t('operationError')}</Alert>}
+          {(mkdir.isError || copy.isError || move.isError || restore.isError || history.isError) && <Alert>{t('operationError')}</Alert>}
         </Stack>
       </Dialog>}
       {uploading && <StatusBanner title={t("uploading")} />}
@@ -358,6 +480,11 @@ function Documents() {
               <ItemRow
                 icon={<Icon size={15} aria-hidden="true" />}
                 title={item.name}
+                primaryAction={isDirectory && dir!=='.trash' && <RowActionMenu label={t('fileActions',{name:item.name})} items={[
+                  {label:titles.move,disabled:pending||hasEditor(item.path),onClick:()=>{setFolder(item.path);setTarget(item.path);act('move');}},
+                  ...(dir.startsWith('.trash/')?[{label:zh?'还原到原位置':'Restore original location',disabled:pending||hasEditor(item.path),onClick:()=>{setFolder(item.path);setTarget(item.path.split('/').slice(2).join('/'));act('move');}}]:
+                  [{label:t('trash'),danger:true,disabled:pending||hasEditor(item.path),onClick:()=>void moveToTrash(item.path)}])
+                ]}/>}
                 expanded={item.path === file ? true : undefined}
                 onClick={() => open(item.path, isDirectory)}
               />
@@ -368,18 +495,25 @@ function Documents() {
         : <StatusBanner title={t("emptyLibrary")}>{t("libraryHint")}</StatusBanner>)}
       {listing.data?.truncated && <StatusBanner tone="warning" title={t("partialDirectory")} />}
     </Stack>}>
+    {!!tabs.length && <div className="files-tabs" role="group" aria-label={zh?'文档标签':'Document tabs'}>{tabs.map(path=>{
+      const edit=edits.get(path);
+      return <div key={path}><Button size="sm" variant="ghost" disabled={pending} title={path} aria-pressed={file===path} onClick={()=>selectTab(path)} onAuxClick={e=>{if(e.button===1)void closeTab(path);}}>{edit && edit.draft!==edit.baseline?'● ':''}{path.split('/').at(-1)}</Button>
+        <Button size="icon-sm" variant="ghost" disabled={pending} aria-label={(zh?'关闭 ':'Close ')+path} onClick={()=>void closeTab(path)}><X/></Button></div>;
+    })}</div>}
     {file && <WorkspaceHeader title={name} subtitle={dir ? file : undefined}>
       <Stack row>
         {content !== undefined && markdown && !editing && <Button size="sm" variant="outline" onClick={toggleView}>
           {view === "preview" ? t("source") : t("preview")}
         </Button>}
-        {content !== undefined && !document.data?.truncated && !editing && <Button size="sm" variant="primary" onClick={() => { setBaseline(content); setDraft(content); setConflict(false); }}>{t("edit")}</Button>}
+        {content !== undefined && !document.data?.truncated && !editing && <Button size="sm" variant="primary" onClick={() => changeEdit({baseline:content,draft:content,conflict:false})}>{t("edit")}</Button>}
         {editing && <Button size="sm" variant="outline" disabled={pending} onClick={() => void cancelEditing()}>{t("cancelEdit")}</Button>}
         {!editing && document.data?.mime && <AttachmentChip href={host.fileUrl(`files/${file}`, true)} label={t("download")} />}
         {!editing && document.data?.truncated && document.data.mime?.startsWith("text/") && <a href={host.fileUrl(`files/${file}`)} target="_blank" rel="noopener">{t("openText")}</a>}
         {!editing && document.data && <RowActionMenu
           label={t("fileActions", { name })}
-          items={[{label:zh?'移动或重命名':'Move or rename', disabled: pending, onClick:()=>{act('move');setTarget(file);}},
+          items={[{label:titles.copy,disabled:pending,onClick:()=>{act('copy');setTarget(file);}},
+            ...(file.startsWith('.trash/') ? [{label:zh?'还原到原位置':'Restore original location',disabled:pending,onClick:()=>{act('move');setTarget(file.split('/').slice(2).join('/'));}}] : []),
+            {label:zh?'移动或重命名':'Move or rename', disabled: pending, onClick:()=>{act('move');setTarget(file);}},
             {label:zh?'历史版本':'History',disabled:pending,onClick:()=>act('history')},
             { label: t("trash"), danger: true, disabled: pending, onClick: () => void moveToTrash() }]}
         />}
@@ -390,7 +524,7 @@ function Documents() {
       {!file ? <StatusBanner title={t("selectFile")} /> : <>
         {document.isPending && <StatusBanner title={t("loadingFile")} />}
         {document.isError && <Alert>{t("fileError")} <Button size="xs" onClick={() => void document.refetch()}>{t("retry")}</Button></Alert>}
-        {(write.isError || trash.isError) && <Alert>{t("operationError")}</Alert>}
+        {(write.isError || (trash.isError && trash.variables?.path===file)) && <Alert>{t("operationError")}</Alert>}
 
         {document.data?.truncated && <StatusBanner tone="warning" title={t("partialFile")} />}
         {conflict && <Alert>{t("changedFile")}</Alert>}
@@ -398,6 +532,7 @@ function Documents() {
           <OpenWith key={file+'-edit'} name={name} mime={mime} text={draft} onChange={setDraft}>
             <Editor name={name} label={t('editor')} value={draft} change={setDraft} baseline={baseline ?? ''} pending={pending} renderImage={renderImage}/>
           </OpenWith>
+          <Button type="button" variant="outline" disabled={pending} onClick={()=>{act('saveAs');setTarget(name);setMobileSidebarOpen(true);}}>{titles.saveAs}</Button>
           <StickyFormBar
             dirty={dirty && !conflict}
             saving={write.isPending}
@@ -409,7 +544,7 @@ function Documents() {
         </form> : document.data && <OpenWith key={file} name={name} mime={mime} url={url} text={content}>
           {image ? <ImagePreview key={file} file={{name,url}}/> : mime.startsWith('audio/') ? <audio controls src={url}/> : mime.startsWith('video/') ? <video controls src={url}/> :
            mime === 'application/pdf' ? <Pdf key={file} url={url} name={name}/> : content !== undefined ?
-           (markdown && view === 'preview' ? <Markdown content={content} renderImage={renderImage}/> : <CodeBlock code={content}/>) : <StatusBanner tone="warning" title={t('noTextPreview')}/>}
+           (markdown && view === 'preview' ? <Markdown content={content} renderImage={renderImage}/> : <StructuredText name={name} text={content}><CodeBlock code={content}/></StructuredText>) : <StatusBanner tone="warning" title={t('noTextPreview')}/>}
         </OpenWith>}
       </>}
     </Stack></PageShell></ScrollArea>

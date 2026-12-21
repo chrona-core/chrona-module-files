@@ -101,6 +101,7 @@ class FilesRuntime {
     } finally { await handle.close(); }
   }
   private async move(from: string, to: string, at: string) {
+    if (from === '.trash' || to.startsWith(from + '/')) throw new Error('Invalid move');
     const paths = await this.tree(from);
     for (const path of paths) await this.record(path, at);
     const destination = await this.target(to, true);
@@ -215,6 +216,20 @@ class FilesRuntime {
     try {
       const handlers: Record<string, () => Promise<unknown>> = {
         list: () => this.list(args),
+        mkdir: async () => {
+          await mkdir(await this.target(this.relative(args.path), true));
+          return { ok: true };
+        },
+        copy: async () => {
+          const from = this.relative(args.from), to = this.relative(args.to);
+          const source = await this.target(from);
+          if (!(await lstat(source)).isFile()) throw new Error('Expected a file');
+          const destination = await this.target(to, true);
+          await copyFile(source, destination, constants.COPYFILE_EXCL);
+          try { await this.record(to, at); }
+          catch (error) { await rm(destination, { force: true }); throw error; }
+          return { ok: true };
+        },
         move: async () => { const from = this.relative(args.from), to = this.relative(args.to); await this.move(from, to, at); return { ok: true }; },
         read: () => this.read(this.relative(args.path)),
         history: async () => ({ versions: await this.versions(this.relative(args.path)) }),
@@ -223,7 +238,7 @@ class FilesRuntime {
         delete: () => this.remove(this.relative(args.path), at),
       };
       if (!Object.hasOwn(handlers, id)) { this.relative(args.path); throw new Error("Unknown files tool"); }
-      if (!['write', 'restore', 'move', 'delete'].includes(id)) return await handlers[id]!();
+      if (!['write', 'restore', 'move', 'delete', 'mkdir', 'copy'].includes(id)) return await handlers[id]!();
       // A mutation owns both the file bytes and the shared history index until completion.
       return await this.mutate(handlers[id]!);
     } catch (error) {

@@ -10,6 +10,36 @@ const at = '2026-11-16T00:00:00Z';
 const segment = fc.array(fc.constantFrom('a', 'Z', '0', '文', 'é', '%', ' ', '.', '-'), { minLength: 1, maxLength: 8 })
   .map(parts => `p${parts.join('')}x`);
 
+test('[FILES-107] folders and copies are exclusive, relative and preserve source bytes', async () => {
+  await withFilesRoot(async ({ content, data }) => {
+    const files = createFiles(content, data);
+    expect(await files.tool('mkdir', { path:'docs' }, at)).toEqual({ok:true});
+    await files.tool('write', {path:'docs/a',content:'original'},at);
+    const copy = (to:string) => files.tool('copy',{from:'docs/a',to},at);
+    expect(await copy('docs/b')).toEqual({ok:true});
+    await files.tool('write',{path:'docs/a',content:'updated'},at);
+    expect(await copy('docs/b')).toHaveProperty('error');
+    expect(await copy('../outside')).toHaveProperty('error');
+    expect(await fs.readFile(join(content,'docs/b'),'utf8')).toBe('original');
+    expect(await files.tool('history',{path:'docs/b'},at)).toMatchObject({versions:[{deleted:false}]});
+  });
+});
+
+test('[FILES-107] directory moves, trash and restore preserve nested documents',async()=>{
+  await withFilesRoot(async ({content,data})=>{
+    const files=createFiles(content,data);
+    await files.tool('write',{path:'docs/nested/a.txt',content:'sample'},at);
+    const move=(from:string,to:string)=>files.tool('move',{from,to},at);
+    expect(await move('docs','docs/sub/new')).toHaveProperty('error');
+    expect(await fs.readdir(join(content,'docs'))).toEqual(['nested']);
+    expect(await move('docs','notes')).toEqual({ok:true});
+    const trash=await files.tool('delete',{path:'notes'},at) as {path:string};
+    expect(await move('.trash','other')).toHaveProperty('error');
+    expect(await move(trash.path,'notes')).toEqual({ok:true});
+    expect(await files.tool('read',{path:'notes/nested/a.txt'},at)).toMatchObject({content:'sample'});
+  });
+});
+
 test('concurrent mutations preserve complete file bytes and history with one content write per success', async () => {
   await withFilesRoot(async ({ content, data }) => {
     const files = createFiles(content, data), path = 'same.txt';

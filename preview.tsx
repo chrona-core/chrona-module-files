@@ -1,9 +1,83 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { OpenWith } from './open-with';
-import { Button, FilterablePicker, Markdown, useLocale, useModuleHost } from '@chrona/web-ui';
+import { Alert, Button, FilterablePicker, Input, Markdown, StatusBanner, useLocale, useModuleHost } from '@chrona/web-ui';
+
+export function Pdf({url,name}:{url:string; name:string}) {
+  const [src,setSrc] = useState('');
+  const zh = useLocale()==='zh-CN';
+  useEffect(()=>{
+    const ctrl = new AbortController();
+    let object = '';
+    void fetch(url,{signal:ctrl.signal}).then(async response=>{
+      if(!response.ok) throw new Error();
+      const bytes = await response.blob();
+      if(!ctrl.signal.aborted) setSrc(object=URL.createObjectURL(bytes.slice(0,bytes.size,'application/pdf')));
+    }).catch(()=>{if(!ctrl.signal.aborted)setSrc('error');});
+    return ()=>{ctrl.abort();if(object)URL.revokeObjectURL(object);};
+  },[url]);
+  if(src==='error')return <Alert>{zh?'无法预览 PDF':'Cannot preview PDF'}</Alert>;
+  return src ? <iframe title={name} src={src}/> : <StatusBanner title={zh?'加载中…':'Loading…'}/>;
+}
+
+
+function records(text: string, separator: string) {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = '', quoted = false;
+  for (let i=0; i<text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' && quoted && text[i+1] === '"') { cell += '"'; i++; }
+    else if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === separator) { row.push(cell); cell = ''; }
+    else if (!quoted && (ch === '\n' || ch === '\r')) {
+      if (ch === '\r' && text[i+1] === '\n') i++;
+      rows.push([...row,cell]); row = []; cell = '';
+    } else cell += ch;
+  }
+  if (quoted) return;
+  if (row.length || cell) rows.push([...row,cell]);
+  return rows;
+}
+
+// Only replace whitespace: parsing and serializing values would round identifiers and drop duplicate keys.
+function formatJson(text:string) {
+  try {JSON.parse(text);} catch {return;}
+  let depth=0,output='',last='';
+  for(const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[^\s{}[\]",:]+|\S/g)) {
+    const close=token==='}' || token===']';
+    if(close)depth--;
+    const opened=last==='{' || last==='[';
+    if((close && !opened) || (!close && opened) || last===',')output+='\n'+'  '.repeat(Math.min(32,depth));
+    if(token==='{' || token==='[')depth++;
+    output+=token===':'?': ':token;
+    last=token;
+  }
+  return output;
+}
+
+export function StructuredText({ name, text, children }: {name:string; text:string; children:React.ReactNode}) {
+  const zh = useLocale() === 'zh-CN';
+  const [raw, setRaw] = useState(false);
+  const [filter, setFilter] = useState('');
+  const json = /\.json$/i.test(name);
+  const [page,setPage]=useState(0);
+  const formatted=useMemo(()=>json?formatJson(text):undefined,[json,text]);
+  const rows=useMemo(()=>/\.[ct]sv$/i.test(name)?records(text,/\.tsv$/i.test(name)?'\t':','):undefined,[name,text]);
+  const filtered=useMemo(()=>rows?.slice(1).filter(row=>!filter || row.some(cell=>cell.toLowerCase().includes(filter.toLowerCase())))??[],[rows,filter]);
+  if (!formatted && !rows?.length) return children;
+  return <>
+    <Button size="sm" variant="outline" onClick={()=>setRaw(!raw)}>{raw ? (zh?'预览':'Preview') : (zh?'源码':'Source')}</Button>
+    {raw ? children : rows ? <>
+      <Input type="search" aria-label={zh?'筛选表格':'Filter rows'} value={filter} onChange={event=>{setFilter(event.target.value);setPage(0);}}/>
+      {filtered.length>100 && <div className="preview-actions"><Button disabled={!page} onClick={()=>setPage(page-1)}>{zh?'上一页':'Previous'}</Button>
+        {page+1} / {Math.ceil(filtered.length/100)}<Button disabled={(page+1)*100>=filtered.length} onClick={()=>setPage(page+1)}>{zh?'下一页':'Next'}</Button></div>}
+      <div className="files-grid-scroll"><table><thead><tr>{rows[0].map((cell,i)=><th key={i} scope="col">{cell}</th>)}</tr></thead>
+        <tbody>{filtered.slice(page*100,page*100+100).map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody>
+      </table></div></> : <pre className="preview-lines">{formatted}</pre>}
+  </>;
+}
 
 interface Selection { path: string; baseDir?: string; startLine?: number; endLine?: number; scrollTop?: number; search?: string }
-interface FileEntry { kind: 'text' | 'image' | 'binary'; path: string; name: string; size: number; mime: string; url?: string }
+interface FileEntry { kind: 'text' | 'image' | 'binary'; path: string; name: string; size: number; mime: string; url?: string; revision?:string; expires?:number }
 interface Directory { kind: 'directory'; path: string; name: string }
 interface Listing { currentPath: string; parentPath: string | null; entries: { name: string; path: string; kind: 'file' | 'directory' }[]; truncated: boolean }
 const errors: Record<string, string> = {
@@ -101,7 +175,9 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
   const [search, setSearch] = useState(''), [text, setText] = useState(''), [showSource, setShowSource] = useState(false), [copied, setCopied] = useState('');
   const marked = useRef<HTMLSpanElement>(null);
   const directory = useRef<HTMLDivElement>(null);
+  const [mediaError,setMediaError]=useState(false);
   useEffect(() => {
+    setMediaError(false);
     const controller = new AbortController();
     async function query<T>(action: 'stat' | 'list', path: string, baseDir?: string): Promise<T> {
       const response = await fetch('/api/web/file-preview', { method: 'POST', signal: controller.signal,
@@ -110,7 +186,7 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
       return response.json();
     }
     async function load() {
-      setError(''); setBusy(true); setResult(undefined); setText(''); setShowSource(false); setCopied(''); setSearch(selection.search ?? '');
+      setError(''); setBusy(true); setResult(undefined); setText(''); setShowSource(!!source && !!selection.startLine); setCopied(''); setSearch(selection.search ?? '');
       if (!props.providerId) throw new Error(zh?'这条消息没有可确认的执行节点。':'No host associated with this message.');
       const entry = await query<FileEntry | Directory>('stat', selection.path, selection.baseDir);
       if (entry.kind === 'directory') {
@@ -119,7 +195,7 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
         return;
       }
       if (!controller.signal.aborted) setResult({ entry, signal: controller.signal });
-      if (entry.kind !== 'text' || !entry.url) return;
+      if (entry.kind !== 'text' || !entry.url || /\.(pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i.test(entry.name)) return;
       const response = await fetch(entry.url, { signal: controller.signal });
       if (!response.ok) throw await responseError(response,zh);
       const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
@@ -130,7 +206,7 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
           const chunk = await reader.read();
           if (chunk.done) break;
           content += chunk.value;
-          setText(content.slice(0, 512 * 1024).toWellFormed());
+          if(!controller.signal.aborted)setText(content.slice(0,512*1024).toWellFormed());
           if (content.length >= 512 * 1024) break;
         }
       } finally { await reader.cancel().catch(() => undefined); }
@@ -139,12 +215,17 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
   }, [selection, props.providerId, props.run, attempt]);
+  const [find, setFind] = useState('');
+  const [hit, setHit] = useState(0);
   const lines = text.split(/\r?\n/);
-  const hasTarget = !!selection.startLine && lines.length >= selection.startLine;
+  const matches = find ? lines.flatMap((line,index)=>line.toLowerCase().includes(find.toLowerCase()) ? [index+1] : []) : [];
+  const currentLine = find ? matches[hit % matches.length] : selection.startLine;
+  const hasTarget = !!currentLine && lines.length >= currentLine;
   const file = result?.entry;
+  const media = file && file.kind !== 'directory' && file.url ? file.name.toLowerCase().match(/\.(pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/)?.[1] : undefined;
   const markdown = file?.kind === 'text' && /\.(md|markdown)$/i.test(file.name);
   const rendered = markdown && !showSource;
-  useEffect(() => { if (hasTarget && !rendered) marked.current?.scrollIntoView({ block: 'center' }); }, [selection, hasTarget, rendered]);
+  useEffect(() => { if (hasTarget && !rendered) marked.current?.scrollIntoView({ block: 'center' }); }, [selection, hasTarget, rendered, currentLine]);
   function directoryViewport() { return directory.current?.querySelector<HTMLElement>('.ui-picker-viewport'); }
   useEffect(() => {
     const viewport = directoryViewport();
@@ -161,10 +242,23 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
   return <section className="preview-page">
     <div className="preview-actions">
       {stack.length > 1 && <Button size="sm" variant="outline" onClick={() => setStack(previous => previous.slice(0, -1))}>{zh?'返回':'Back'}</Button>}
+      <span>{zh?'只读':'Read only'}</span>
       <span className="preview-path">{file?.path ?? selection.path}</span>
       <Button size="sm" variant="outline" onClick={() => void copy()}>{zh?'复制路径':'Copy path'}</Button>
       {markdown && <Button size="sm" variant="outline" onClick={() => setShowSource(value => !value)}>{rendered ? (zh?'源码':'Source') : 'Markdown'}</Button>}
-      {file && file.kind !== 'directory' && file.url && <a href={file.url} download={file.name}>{zh?'下载':'Download'}</a>}
+      {file && file.kind !== 'directory' && file.url && <a href={file.url} download={file.name} onClick={async event=>{
+        if(!file.expires || file.expires>Date.now()+2000)return;
+        event.preventDefault();
+        const signal=result!.signal;
+        try {
+          const response=await fetch('/api/web/file-preview',{method:'POST',signal,headers:{'content-type':'application/json'},body:JSON.stringify({providerId:props.providerId,run:props.run,action:'stat',path:file.path})});
+          if(!response.ok)throw Error();
+          const next=await response.json();
+          if(signal.aborted)return;
+          if(next.revision!==file.revision || !next.url?.startsWith('/api/web/file-preview/'))throw Error();
+          const link=document.createElement('a');link.href=next.url;link.download=file.name;link.click();
+        }catch{if(!signal.aborted)setError(zh?'文件已变化或不可用，请重新加载。':'File changed or unavailable. Reload the preview.');}
+      }}>{zh?'下载':'Download'}</a>}
       {!source && !!props.baseDir && !!props.providerId && <Button variant="outline" size="sm" onClick={()=>{
         const query = new URLSearchParams({provider:String(props.providerId),folder:String(props.baseDir)});
         if (props.run) query.set('run',JSON.stringify(props.run));
@@ -172,8 +266,14 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
       }}>{zh?'项目目录':'Project folder'}</Button>}
       <span role="status">{copied}</span>
     </div>
+    {file?.kind === 'text' && !media && !rendered && !/\.(?:json|csv|tsv)$/i.test(file.name) && <div className="preview-actions">
+      <Input type="search" aria-label={zh?'在文件中查找':'Find in file'} placeholder={zh?'在文件中查找':'Find in file'} value={find} onChange={event=>{setFind(event.target.value); setHit(0);}}/>
+      {find && <><span role="status">{matches.length ? (hit % matches.length)+1 : 0}/{matches.length}</span>
+        <Button size="sm" variant="outline" disabled={!matches.length} onClick={()=>setHit(hit+1)}>{zh?'下一个':'Next'}</Button></>}
+    </div>}
     {error && <div role="alert">{error} <Button size="sm" onClick={() => retry(value => value + 1)}>{zh?'重试':'Retry'}</Button></div>}
     {busy && <p role="status">{zh?'正在读取执行节点…':'Reading from host…'}</p>}
+    {mediaError && <Alert>{zh?'无法播放':'Playback unavailable'} <Button onClick={()=>retry(value=>value+1)}>{zh?'重试':'Retry'}</Button></Alert>}
     {result?.listing && <div className="preview-directory" ref={directory}><FilterablePicker groups={[{ id: 'entries', items: result.listing.entries, notice: result.listing.truncated ? (zh?'目录内容已截断。':'Partial directory listing.') : undefined }]}
       getKey={entry => `${entry.name}:${entry.path}`} getSearchText={entry => entry.name} onSelect={entry => browse(entry.path)}
       searchValue={search} onSearchChange={setSearch} searchPlaceholder={zh?'筛选文件和目录':'Filter files and folders'} emptyText={zh?'没有匹配的文件或目录':'No matches'}
@@ -181,14 +281,15 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
       renderItem={entry => ({ title: entry.name, subtitle: entry.kind === 'directory' ? (zh?'文件夹':'Folder') : undefined })} /></div>}
     {file && file.kind !== 'directory' && <OpenWith key={file.path} name={file.name} url={file.url} mime={file.mime} text={file.kind==='text' ? text : undefined}>
     {file.kind === 'image' && result && <ImagePreview key={file.url} file={file} signal={result.signal} />}
-    {file?.kind === 'binary' && <p>{zh?'此文件类型暂不支持预览。':'Preview unavailable for this file type.'}</p>}
-    {file?.kind === 'text' && (rendered ? <Markdown content={text} renderImage={(src,alt)=>{
+    {media && file.url && (media === 'pdf' ? <Pdf url={file.url} name={file.name}/> : ['mp3','wav','ogg','m4a'].includes(media) ? <audio controls src={file.url} onError={()=>setMediaError(true)}/> : <video controls src={file.url} onError={()=>setMediaError(true)}/>)}
+    {!media && file?.kind === 'binary' && <StatusBanner title={zh?'此文件类型暂不支持预览。':'Preview unavailable for this file type.'}>{file.mime} · {file.size.toLocaleString()} B</StatusBanner>}
+    {!media && file?.kind === 'text' && <StructuredText key={file.path} name={selection.startLine ? '' : file.name} text={text}>{rendered ? <Markdown content={text} renderImage={(src,alt)=>{
       const path = /^(?:[A-Za-z]:)?[/\\]/.test(src) ? src : file.path.replace(/[^/\\]+$/, '') + src;
       return <RelatedImage props={props} key={path} path={path} alt={alt} open={browse}/>;
     }} /> : <pre className="preview-lines">{lines.map((line, index) => {
       const number = index + 1;
-      return <span key={number} ref={number === selection.startLine ? marked : undefined} className={selection.startLine && number >= selection.startLine && number <= (selection.endLine ?? selection.startLine) ? 'preview-line marked' : 'preview-line'}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></span>;
-    })}</pre>)}
+      return <span key={number} ref={number === currentLine ? marked : undefined} className={currentLine && number >= currentLine && number <= (find ? currentLine : selection.endLine ?? currentLine) ? 'preview-line marked' : 'preview-line'}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></span>;
+    })}</pre>}</StructuredText>}
     {file?.kind === 'text' && text.length >= 512 * 1024 && <p>{zh?'已达到文本预览上限。':'Text preview limit reached.'}</p>}
     </OpenWith>}
   </section>;
