@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
+import { ReadOnlySource } from './editor';
 import { OpenWith } from './open-with';
 import { Alert, Button, Table, FilterablePicker, Input, Markdown, StatusBanner, useLocale, useModuleHost } from '@chrona/web-ui';
 
@@ -75,7 +76,7 @@ export function StructuredText({ name, text, children }: {name:string; text:stri
 }
 
 interface Selection { path: string; baseDir?: string; startLine?: number; endLine?: number; scrollTop?: number; search?: string }
-interface FileEntry { kind: 'text' | 'image' | 'binary'; path: string; name: string; size: number; mime: string; url?: string; revision?:string; expires?:number }
+interface FileEntry { text?: string; kind: 'text' | 'image' | 'binary'; path: string; name: string; size: number; mime: string; url?: string; revision?:string; expires?:number }
 interface Directory { kind: 'directory'; path: string; name: string }
 interface Listing { currentPath: string; parentPath: string | null; entries: { name: string; path: string; kind: 'file' | 'directory' }[]; truncated: boolean }
 const errors: Record<string, string> = {
@@ -161,7 +162,9 @@ function RelatedImage({path, alt, open,props}: {path:string; alt:string; open(pa
   return <Button type="button" variant="ghost" className="files-related" onClick={()=>open(path)}>{image ? <img alt={alt || image.name} src={image.url} onError={()=>set(null)}/> : alt || path}</Button>;
 }
 
-export default function PreviewPage({source}: {source?:Record<string,unknown>}) {
+// Reuse text only after a fresh authorized stat of the same revision.
+const recent = new Map<string, { revision: string; text: string; top: number; source: boolean }>();
+export default function PreviewPage({source, scope}: {source?:Record<string,unknown>; scope?:string}) {
   const host = useModuleHost();
   const props = source ?? host.props;
   const zh = useLocale() === 'zh-CN';
@@ -173,6 +176,8 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
   const [search, setSearch] = useState(''), [text, setText] = useState(''), [showSource, setShowSource] = useState(false), [copied, setCopied] = useState('');
   const marked = useRef<HTMLSpanElement>(null);
   const directory = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLElement>(null);
+  const key = JSON.stringify([scope, props.providerId, props.run, selection.baseDir, selection.path]);
   const [mediaError,setMediaError]=useState(false);
   useEffect(() => {
     setMediaError(false);
@@ -187,6 +192,7 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
       setError(''); setBusy(true); setResult(undefined); setText(''); setShowSource(!!source && !!selection.startLine); setCopied(''); setSearch(selection.search ?? '');
       if (!props.providerId) throw new Error(zh?'这条消息没有可确认的执行节点。':'No host associated with this message.');
       const entry = await query<FileEntry | Directory>('stat', selection.path, selection.baseDir);
+      if (controller.signal.aborted) return;
       if (entry.kind === 'directory') {
         const listing = await query<Listing>('list', entry.path);
         if (!controller.signal.aborted) setResult({ entry, listing, signal: controller.signal });
@@ -194,6 +200,13 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
       }
       if (!controller.signal.aborted) setResult({ entry, signal: controller.signal });
       if (entry.kind !== 'text' || !entry.url || /\.(pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/i.test(entry.name)) return;
+      const cached = scope && entry.revision ? recent.get(key) : undefined;
+      if (cached && cached.revision === entry.revision) {
+        setShowSource(!!selection.startLine || cached.source);
+        setText(entry.text ?? cached.text);
+        return;
+      }
+      if (entry.text !== undefined) { setText(entry.text); return; }
       const response = await fetch(entry.url, { signal: controller.signal });
       if (!response.ok) throw await responseError(response,zh);
       const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
@@ -212,10 +225,10 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
     void load().catch((cause: Error) => { if (!controller.signal.aborted) setError(cause.message); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [selection, props.providerId, props.run, attempt]);
+  }, [selection, key, attempt]);
   const [find, setFind] = useState('');
   const [hit, setHit] = useState(0);
-  const lines = text.split(/\r?\n/);
+  const lines = useMemo(() => text.split(/\r?\n/), [text]);
   const matches = find ? lines.flatMap((line,index)=>line.toLowerCase().includes(find.toLowerCase()) ? [index+1] : []) : [];
   const currentLine = find ? matches[hit % matches.length] : selection.startLine;
   const hasTarget = !!currentLine && lines.length >= currentLine;
@@ -224,6 +237,21 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
   const markdown = file?.kind === 'text' && /\.(md|markdown)$/i.test(file.name);
   const rendered = markdown && !showSource;
   useEffect(() => { if (hasTarget && !rendered) marked.current?.scrollIntoView({ block: 'center' }); }, [selection, hasTarget, rendered, currentLine]);
+  useLayoutEffect(() => {
+    if (!scope || busy || error || file?.kind !== 'text' || !file.revision || media) return;
+    const viewport = page.current?.querySelector<HTMLElement>('.preview-lines, .markdown, .cm-scroller');
+    const old = recent.get(key);
+    if (viewport && !currentLine && old?.revision === file.revision && old.source === showSource) viewport.scrollTop = old.top;
+    const entry = { revision: file.revision, text, source: showSource, top: viewport?.scrollTop ?? 0 };
+    recent.delete(key);
+    recent.set(key, entry);
+    if (recent.size > 8) recent.delete(recent.keys().next().value!);
+    const container = page.current;
+    return () => {
+      const scrolling = container?.querySelector<HTMLElement>('.cm-scroller') ?? viewport;
+      if (scrolling) entry.top = scrolling.scrollTop;
+    };
+  }, [scope, key, busy, error, file, media, text, showSource]);
   function directoryViewport() { return directory.current?.querySelector<HTMLElement>('.ui-picker-viewport'); }
   useEffect(() => {
     const viewport = directoryViewport();
@@ -237,11 +265,16 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
     try { await navigator.clipboard.writeText(file?.path ?? selection.path); setCopied(zh?'已复制':'Copied'); }
     catch { setCopied(zh?'复制失败':'Copy failed'); }
   }
-  return <section className="preview-page">
+  const path = file?.path ?? selection.path;
+  const plain = !rendered && file?.kind === 'text' && !media && <pre className="preview-lines">{lines.map((line, index) => {
+    const number = index + 1;
+    return <span key={number} ref={number === currentLine ? marked : undefined} className={currentLine && number >= currentLine && number <= (find ? currentLine : selection.endLine ?? currentLine) ? 'preview-line marked' : 'preview-line'}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></span>;
+  })}</pre>;
+  return <section className="preview-page" ref={page}>
     <div className="preview-actions">
       {stack.length > 1 && <Button size="sm" variant="outline" onClick={() => setStack(previous => previous.slice(0, -1))}>{zh?'返回':'Back'}</Button>}
-      <span>{zh?'只读':'Read only'}</span>
-      <span className="preview-path">{file?.path ?? selection.path}</span>
+      <span className="preview-path" title={path} aria-label={path}>{source ? path.split(/[/\\]/).filter(Boolean).slice(-4).join('  ›  ') : path}</span>
+      <span className="preview-readonly">{zh?'只读':'Read only'}</span>
       <Button size="sm" variant="outline" onClick={() => void copy()}>{zh?'复制路径':'Copy path'}</Button>
       {markdown && <Button size="sm" variant="outline" onClick={() => setShowSource(value => !value)}>{rendered ? (zh?'源码':'Source') : 'Markdown'}</Button>}
       {file && file.kind !== 'directory' && file.url && <a href={file.url} download={file.name} onClick={async event=>{
@@ -281,13 +314,18 @@ export default function PreviewPage({source}: {source?:Record<string,unknown>}) 
     {file.kind === 'image' && result && <ImagePreview key={file.url} file={file} signal={result.signal} />}
     {media && file.url && (media === 'pdf' ? <Pdf url={file.url} name={file.name}/> : ['mp3','wav','ogg','m4a'].includes(media) ? <audio controls src={file.url} onError={()=>setMediaError(true)}/> : <video controls src={file.url} onError={()=>setMediaError(true)}/>)}
     {!media && file?.kind === 'binary' && <StatusBanner title={zh?'此文件类型暂不支持预览。':'Preview unavailable for this file type.'}>{file.mime} · {file.size.toLocaleString()} B</StatusBanner>}
-    {!media && file?.kind === 'text' && <StructuredText key={file.path} name={selection.startLine ? '' : file.name} text={text}>{rendered ? <Markdown content={text} renderImage={(src,alt)=>{
+    {!media && file?.kind === 'text' && <StructuredText key={file.path} name={selection.startLine ? '' : file.name} text={text}>{rendered ? <Markdown content={text} onLinkClick={href => {
+      if (/^https?:\/\//i.test(href)) return false;
+      if (/^[a-z][a-z\d+.-]*:|^[#?\\/]/i.test(href)) return true;
+      try {
+        const relative = decodeURIComponent(href.split(/[?#]/)[0]);
+        if (relative && !/^[a-z][a-z\d+.-]*:|^[\\/]|[\p{Cc}\p{Cf}]/iu.test(relative)) browse(file.path.replace(/[^/\\]+$/, '') + relative);
+      } catch { setError(zh?'链接无效':'Invalid link'); }
+      return true;
+    }} renderImage={(src,alt)=>{
       const path = /^(?:[A-Za-z]:)?[/\\]/.test(src) ? src : file.path.replace(/[^/\\]+$/, '') + src;
       return <RelatedImage props={props} key={path} path={path} alt={alt} open={browse}/>;
-    }} /> : <pre className="preview-lines">{lines.map((line, index) => {
-      const number = index + 1;
-      return <span key={number} ref={number === currentLine ? marked : undefined} className={currentLine && number >= currentLine && number <= (find ? currentLine : selection.endLine ?? currentLine) ? 'preview-line marked' : 'preview-line'}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></span>;
-    })}</pre>}</StructuredText>}
+    }} /> : busy || currentLine || find ? plain : <ReadOnlySource name={file.name} text={text} top={recent.get(key)?.top ?? 0}>{plain}</ReadOnlySource>}</StructuredText>}
     {file?.kind === 'text' && text.length >= 512 * 1024 && <p>{zh?'已达到文本预览上限。':'Text preview limit reached.'}</p>}
     </OpenWith>}
   </section>;

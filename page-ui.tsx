@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert, AttachmentChip, Button, CodeBlock, Input, ItemRow, Markdown, PageShell, RowActionMenu, ScrollArea, SectionPanel,
+  Alert, FileTypeIcon, AttachmentChip, Button, CodeBlock, Input, ItemRow, Markdown, PageShell, RowActionMenu, ScrollArea, SectionPanel,
   SplitWorkspace, Stack, StatusBanner, StickyFormBar, Dialog, useLocale, WorkspaceHeader,
   defineChronaPage, useConfirmation, useModuleHost, useModuleMutation, useModuleQuery, useModuleRoute, useModuleTranslation, useUnsavedChanges,
 } from "@chrona/web-ui";
@@ -9,7 +9,7 @@ import type { WorkspaceInput } from '@chrona/web-ui';
 import { Editor } from './editor';
 import { OpenWith } from './open-with';
 import PreviewPage, { ImagePreview, Pdf, StructuredText } from './preview';
-import { Folder, FileText, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: string };
 type Listing = { parent: string | null; entries: Entry[]; truncated?: boolean };
@@ -115,7 +115,7 @@ export default defineChronaPage(function FilesPage() {
   const {id, props} = useModuleHost();
   if (id === 'workspace') {
     const input = props.input as WorkspaceInput;
-    return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage source={input.file}/>;
+    return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage scope={input.scope} source={input.file}/>;
   }
   return id === 'preview' ? <PreviewPage/> : id === 'sidebar' ? <DirectoryPanel /> : <Library/>;
 });
@@ -138,7 +138,7 @@ function DirectoryPanel() {
     {listing.data && <SectionPanel title={dir || t("library")} count={entries.length} flush
       action={<Button size="icon-sm" variant="ghost" aria-label={t("refresh")} title={t("refresh")} disabled={listing.isFetching} onClick={() => void listing.refetch()}><RefreshCw size={15} /></Button>}>
       {entries.length ? <ul className="ui-item-list">{entries.map(item => <li key={item.path}>
-        <ItemRow icon={item.kind === "directory" ? <Folder size={15} /> : <FileText size={15} />} title={item.name} onClick={() => browse(item)} />
+        <ItemRow icon={<FileTypeIcon name={item.name} directory={item.kind === "directory"} />} title={item.name} onClick={() => browse(item)} />
       </li>)}</ul> : dir ? <StatusBanner title={t("emptyDirectory")} /> : <Stack>
         <StatusBanner title={t("emptyLibrary")}>{t("libraryHint")}</StatusBanner>
         <Button size="sm" variant="outline" onClick={() => host.navigate("/p/files/main")}>{t("openFiles")}</Button>
@@ -235,7 +235,7 @@ function Project({providerId,path,run}:{providerId:string;path:string;run?:unkno
   const absolute=(relative:string)=>relative?path.replace(/[\\/]$/,'')+'/'+relative:path;
   return <SplitWorkspace sidebarLabel={path} mainLabel={zh?'预览':'Preview'} breadcrumb={path} mobileSidebarOpen={mobile} onMobileSidebarOpenChange={setMobile}
     sidebar={<div className="files-project">{back}{root && <Sources current={root} disabled={false}/>}
-      <WorkspaceExplorer slot="files.workspace" view="tree" root={path} scope={scope} label={root?.project||path}
+      <WorkspaceExplorer slot="files.workspace" view="tree" activePath={active} root={path} scope={scope} label={root?.project||path}
         list={async relative=>{
           const response=await fetch('/api/web/file-preview',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({providerId,run,action:'list',path:absolute(relative)})});
           if(!response.ok)throw Error(zh?'目录不可用':'Directory unavailable');
@@ -243,10 +243,10 @@ function Project({providerId,path,run}:{providerId:string;path:string;run?:unkno
         }} preview={relative=>{setOpened(old=>old.includes(relative)?old:[...old,relative]);select(relative);setMobile(false);}}/>
     </div>}>
     {!!opened.length && <div className="files-tabs">{opened.map(relative=><div key={relative}>
-      <Button size="sm" variant="ghost" title={relative} aria-pressed={active===relative} onClick={()=>select(relative)}>{relative.split('/').at(-1)}</Button>
+      <Button size="sm" variant="ghost" title={relative} aria-pressed={active===relative} onClick={()=>select(relative)}><FileTypeIcon name={relative}/>{relative.split('/').at(-1)}</Button>
       <Button size="icon-sm" variant="ghost" aria-label={(zh?'关闭 ':'Close ')+relative} onClick={()=>{const next=opened.filter(item=>item!==relative);setOpened(next);if(active===relative)select(next.at(-1)??'');}}><X/></Button>
     </div>)}</div>}
-    <ScrollArea label={path}><PreviewPage key={active} source={{providerId,path:absolute(active),run}}/></ScrollArea>
+    <ScrollArea label={path}><PreviewPage key={active} scope={scope} source={{providerId,path:absolute(active),run}}/></ScrollArea>
   </SplitWorkspace>;
 }
 
@@ -477,10 +477,9 @@ function Documents() {
         <ul className="ui-item-list">
           {entries.map(item => {
             const isDirectory = item.kind === "directory";
-            const Icon = isDirectory ? Folder : FileText;
             return <li key={item.path} aria-current={item.path === file ? "page" : undefined}>
               <ItemRow
-                icon={<Icon size={15} aria-hidden="true" />}
+                icon={<FileTypeIcon name={item.name} directory={isDirectory} />}
                 title={item.name}
                 primaryAction={isDirectory && dir!=='.trash' && <RowActionMenu label={t('fileActions',{name:item.name})} items={[
                   {label:titles.move,disabled:pending||hasEditor(item.path),onClick:()=>{setFolder(item.path);setTarget(item.path);act('move');}},
@@ -499,7 +498,7 @@ function Documents() {
     </Stack>}>
     {!!tabs.length && <div className="files-tabs" role="group" aria-label={zh?'文档标签':'Document tabs'}>{tabs.map(path=>{
       const edit=edits.get(path);
-      return <div key={path}><Button size="sm" variant="ghost" disabled={pending} title={path} aria-pressed={file===path} onClick={()=>selectTab(path)} onAuxClick={e=>{if(e.button===1)void closeTab(path);}}>{edit && edit.draft!==edit.baseline?'● ':''}{path.split('/').at(-1)}</Button>
+      return <div key={path}><Button size="sm" variant="ghost" disabled={pending} title={path} aria-pressed={file===path} onClick={()=>selectTab(path)} onAuxClick={e=>{if(e.button===1)void closeTab(path);}}><FileTypeIcon name={path}/>{edit && edit.draft!==edit.baseline?'● ':''}{path.split('/').at(-1)}</Button>
         <Button size="icon-sm" variant="ghost" disabled={pending} aria-label={(zh?'关闭 ':'Close ')+path} onClick={()=>void closeTab(path)}><X/></Button></div>;
     })}</div>}
     {file && <WorkspaceHeader title={name} subtitle={dir ? file : undefined}>

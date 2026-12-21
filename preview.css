@@ -15,7 +15,14 @@
 .files-explorer :is(button span, .files-workspace-path) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .files-explorer svg { flex: none; width: 16px; height: 16px; }
 .files-explorer [aria-expanded=true] .files-tree-arrow { transform: rotate(90deg); }
-.files-explorer button[aria-expanded] svg:nth-child(2) { color: var(--accent); }
+.files-tree-arrow { transition:transform var(--motion-hover); }
+.files-tree-row { border-radius:7px; transition:background var(--motion-hover); }
+.files-tree-row[data-current] { background:var(--accent-soft); color:var(--accent); box-shadow:inset 2px 0 var(--accent); }
+.files-tree-row > [role=treeitem]:not([aria-expanded]) { padding-inline-start:27px; }
+@media (hover:hover) and (pointer:fine) {
+  .files-tree-row:not(:hover,:focus-within):not(:has([aria-expanded=true][aria-haspopup])) > button:not(:first-child) { opacity:0; }
+}
+@media (prefers-reduced-motion:reduce) { .files-tree-row,.files-tree-arrow { transition:none; } }
 @media (pointer: coarse) { .files-explorer button { min-block-size: 44px; } }
 .files-explorer-root .files-workspace-path { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .files-related { height:auto; max-width:100%; padding:0; }
@@ -27,7 +34,15 @@
 .preview-page :is(video,audio) { max-width:100%; max-height:65dvh; }
 .preview-page { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: .75rem; }
 .preview-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-.preview-path { flex: 1; min-width: 10ch; overflow-wrap: anywhere; }
+.preview-path { flex:1; min-width:8ch; font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.preview-readonly { font-size:12px; color:var(--muted); }
+.preview-page > .preview-actions { padding:6px 10px; gap:5px; border-block-end:1px solid var(--line); }
+.preview-page > .markdown { min-height:0; overflow:auto; padding:12px clamp(16px,3vw,48px) 48px; line-height:1.75; overflow-wrap:anywhere; }
+.preview-page > .markdown > * { max-inline-size:80ch; margin-inline:auto; }
+.preview-page > .markdown :is(h2,h3,h4) { line-height:1.35; margin-block:1.4em .6em; }
+.preview-page > .markdown > :first-child { margin-block-start:0; }
+.preview-page .preview-lines { border:none; padding:8px 12px 32px; line-height:1.65; }
+.files-tabs button .ui-file-type { margin-inline-end:6px; }
 .preview-lines { min-height: 0; flex: 1; overflow: auto; margin: 0; border: 1px solid var(--border); border-radius: .5rem; font-size: .875rem; }
 .preview-line { display: flex; min-width: max-content; }
 .preview-line > span { flex: 0 0 5ch; text-align: right; margin-inline-end: 1ch; color: var(--muted); user-select: none; }
@@ -35,3 +50,9 @@
 .preview-image { flex: 1; min-height: min(25rem, 55dvh); overflow: hidden; }
 .preview-directory { overflow: auto; }
 .preview-directory .ui-picker-viewport { max-height: min(38rem, 65dvh); }
+
+.preview-source { flex:1; min-height:0; overflow:hidden; }
+.preview-source .cm-editor { height:100%; color:var(--fg); }
+.preview-source .cm-gutters { background:var(--surface-tint); color:var(--muted); border-color:var(--line); }
+.preview-source .cm-scroller { line-height:1.65; font-size:13px; overflow:auto; }
+.preview-source .cm-activeLine, .preview-source .cm-activeLineGutter { background:var(--accent-soft); }

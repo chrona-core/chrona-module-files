@@ -9,6 +9,33 @@ const languages = {
 };
 const extensions: Record<string, string> = {md:'markdown',markdown:'markdown',mdx:'markdown',jsx:'javascript',js:'javascript',ts:'typescript',tsx:'typescript',json:'json'};
 
+export function ReadOnlySource({name, text, children, top}: { name:string; text:string; children:React.ReactNode; top:number }) {
+  const parent = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const language = extensions[name.toLowerCase().split('.').pop()!];
+  useEffect(() => {
+    if (!language && !text.includes('\n', 1024)) return;
+    let disposed = false;
+    let view: import('codemirror').EditorView | undefined;
+    async function load() {
+      const [{ EditorView, basicSetup }, { EditorState }, syntax] = await Promise.all([
+        import('codemirror'), import('@codemirror/state'), language ? languages[language as keyof typeof languages]() : [],
+      ]);
+      if (disposed || !parent.current) return;
+      view = new EditorView({ parent:parent.current, doc:text, extensions:[basicSetup, syntax,
+        EditorState.readOnly.of(true), EditorView.editable.of(false),
+        EditorView.contentAttributes.of({ 'aria-label':name, 'aria-readonly':'true', tabindex:'0' }),
+      ] });
+      setReady(true);
+      const current = view;
+      requestAnimationFrame(() => { if (!disposed) current.scrollDOM.scrollTop = top; });
+    }
+    void load().catch(() => { if (!disposed) setReady(false); });
+    return () => { disposed = true; view?.destroy(); };
+  }, [language,name,text]);
+  return <><div ref={parent} className="preview-source" hidden={!ready}/>{!ready && children}</>;
+}
+
 export function Editor({ name, label, value, baseline, change, pending, renderImage }: {
   name: string; label: string; value: string; baseline: string; change(text:string):void; pending:boolean;
   renderImage(path:string, alt:string):React.ReactNode;

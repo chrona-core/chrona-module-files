@@ -3,8 +3,8 @@ import { asyncDataLoaderFeature, hotkeysCoreFeature } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useQueryClient } from '@tanstack/react-query';
-import { AtSign, ChevronRight, Eye, File, Folder, GitBranch, RefreshCw } from 'lucide-react';
-import { Button, Input, RowActionMenu, useLocale, type WorkspaceInput } from '@chrona/web-ui';
+import { AtSign, ChevronRight, Eye, GitBranch, RefreshCw } from 'lucide-react';
+import { Button, FileTypeIcon, Input, RowActionMenu, useLocale, type WorkspaceInput } from '@chrona/web-ui';
 
 type TreeInput = Extract<WorkspaceInput, {view:'tree'}>;
 type ExplorerProps = Omit<TreeInput,'review'|'insert'> & Partial<Pick<TreeInput,'review'|'insert'>>;
@@ -17,12 +17,12 @@ export function WorkspaceExplorer(props: ExplorerProps) {
   // The workbench keys this view by conversation, provider, host and root.
   const [hidden, setHidden] = useState(false);
   const [ignored, setIgnored] = useState(false);
-  return <FileTree key={Number(hidden) + 2 * Number(ignored)} actions={actions}
+  return <FileTree key={Number(hidden) + 2 * Number(ignored)} activePath={props.activePath} actions={actions}
     hidden={hidden} ignored={ignored} setHidden={setHidden} setIgnored={setIgnored} />;
 }
 
-const FileTree = memo(function FileTree({ actions, hidden, ignored, setHidden, setIgnored }: {
-  actions: { current: ExplorerProps }; hidden: boolean; ignored: boolean;
+const FileTree = memo(function FileTree({ actions, activePath, hidden, ignored, setHidden, setIgnored }: {
+  activePath?: string; actions: { current: ExplorerProps }; hidden: boolean; ignored: boolean;
   setHidden(value: boolean): void; setIgnored(value: boolean): void;
 }) {
   const zh = useLocale() === 'zh-CN';
@@ -72,7 +72,7 @@ const FileTree = memo(function FileTree({ actions, hidden, ignored, setHidden, s
   const items = tree.getItems().filter(item => !filter || item.getId().toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
   const busy = tree.getState().loadingItemChildrens.length > 0;
   const virtual = useVirtualizer({ count: items.length, getScrollElement: () => view.current,
-    estimateSize: () => 44, getItemKey: index => items[index].getId(), overscan: 5 });
+    estimateSize: () => matchMedia('(pointer: coarse)').matches ? 44 : 34, getItemKey: index => items[index].getId(), overscan: 5 });
   useLayoutEffect(() => {
     const element = view.current!;
     return () => { client.setQueryData(scope, { expanded: tree.getState().expandedItems, top: element.scrollTop }); };
@@ -105,12 +105,12 @@ const FileTree = memo(function FileTree({ actions, hidden, ignored, setHidden, s
           const item = items[row.index];
           const { name, kind } = item.getItemData();
           const path = item.getId().slice(1);
-          return <div key={item.getId()} className="files-tree-row" onContextMenu={event=>{
+          return <div key={item.getId()} className="files-tree-row" data-current={path === activePath || root + '/' + path === activePath || undefined} onContextMenu={event=>{
             const menu=event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
             if(menu){event.preventDefault();menu.click();}
           }} style={{ transform: 'translateY(' + row.start + 'px)', height: row.size, paddingInlineStart: Math.min(item.getItemMeta().level, 8) * 14 }}>
             <Button {...item.getProps()} onAuxClick={event => { if (kind === 'file' && event.button === 1) { event.preventDefault(); actions.current.preview(path, name, 'keep'); } }} onDoubleClick={() => { if (kind === 'file') actions.current.preview(path, name, 'keep'); }} size="sm" variant="ghost" title={kind === 'error' ? name : path}>
-              {kind === 'directory' ? <><ChevronRight className="files-tree-arrow" /><Folder /></> : kind === 'file' ? <File /> : null}
+              {kind === 'directory' ? <><ChevronRight className="files-tree-arrow" /><FileTypeIcon name={name} directory /></> : kind === 'file' ? <FileTypeIcon name={name} /> : null}
               <span>{kind === 'error' ? (zh ? '重试' : 'Retry') + ' · ' + name : name}</span>
             </Button>
             {kind === 'file' && actions.current.insert && <Button size="icon-sm" variant="ghost" title={(zh ? '引用 {0}' : 'Reference {0}').replace('{0}',path)} aria-label={(zh ? '引用 {0}' : 'Reference {0}').replace('{0}',path)} onClick={() => actions.current.insert?.(path)}><AtSign /></Button>}

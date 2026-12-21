@@ -25,11 +25,11 @@
   "artifacts": [
     {
       "path": "dist/page.css",
-      "sha256": "d630347cb366c28ac79d2410fdef6d76deae9c1bb21c24665c32dc93113aa8e6"
+      "sha256": "d3ac9df58edc5de6c33b2ee8174a3bf376c028bbb6b1e394d0930cf5d9502cc7"
     },
     {
       "path": "dist/page.js",
-      "sha256": "4cdf3691f5190ffa9c2f5481ff7efbeb2ba807efb8d35ca058b16e568434c6e6"
+      "sha256": "ed46c3a5eaa5dbc12cf9e74510d6cce02166b9f38ba9bce50e6070707debf43f"
     },
     {
       "path": "dist/page.vendor.css",
@@ -37,71 +37,79 @@
     },
     {
       "path": "dist/vendor-0.js",
-      "sha256": "64178e015772cca4b086122cf78afbe877baddd3f91137690805bb2cd92587d8"
+      "sha256": "e8569640e7ca98a7b84871b0fabf4bf10457703090e250d544e3e9922327ceb6"
     },
     {
       "path": "dist/vendor-1.js",
-      "sha256": "f330c9e2a3a5eebc1deebaf58e15acbcb0cb10c44fdab3caa68a41b2516fd0ee"
+      "sha256": "e320c770bcf1ff69ea5c6ea24e30ce586551a542f363a6370703b2584a07c103"
     },
     {
       "path": "dist/vendor-10.js",
-      "sha256": "c4ab4a749aab5f64df22014bde355dcaf7f872bf73ebea4482780c99096b6900"
+      "sha256": "d9b63d40acdb6e8b1a4c499f1e2b26353e24bb17aeecab8922a72d201f6f61af"
     },
     {
       "path": "dist/vendor-11.js",
-      "sha256": "82dc0687354b51e0137339c79f8da87cb8e0a7062a26da771ffd1ed65e368ff5"
+      "sha256": "286b310a14dad04cd7c768ed8808514c55724720b15ef2160d4d163c5c5b1216"
     },
     {
       "path": "dist/vendor-12.js",
-      "sha256": "c2d1aa34ea2bb28793feea3a08f0623709fa7f9c76ff2c96de5c9ccaba64ef8f"
+      "sha256": "f27855a050f9008fd000e5289277ab33c98e40f64b433811c6cd936b1aeb66ce"
     },
     {
       "path": "dist/vendor-13.js",
-      "sha256": "d4fde02e6747217441e641bd257eaedf29a3cc5629acd84466713e8f684b28a0"
+      "sha256": "07d3767e1213b025250aa7f151825e8b5fb925b5782204a29fe2ef4a6867ce5b"
     },
     {
       "path": "dist/vendor-14.js",
-      "sha256": "1b4166bbe8f0824d777f67bbe7e15e3f1dfe1dd6d83a766e0f64d3adc4da2b48"
+      "sha256": "bb869b7bacf4c61e2114d41f35645d53cd14111392ff3050f59274c08577b1f7"
     },
     {
       "path": "dist/vendor-15.js",
-      "sha256": "22bc73bd48c1d8f436fba69a8897c27c69efbdb2bf7af7430f45ae9c091b0d43"
+      "sha256": "662cca01cb25a1cc7610e1cff4362939c14e127d876df6ac782b1b1b001e9dd7"
     },
     {
       "path": "dist/vendor-16.js",
-      "sha256": "6db6e56512647da4290bd84c1de658624eaf68b74ba247f54e722b5f4958a0ee"
+      "sha256": "d1dd43d2114b20fa01fd14a5dd0ecfae2c5128b38a04e6a802e3a446a27c6143"
+    },
+    {
+      "path": "dist/vendor-17.js",
+      "sha256": "ec2559739f17d80bf8c8473294ec1290e9cd5d4cf09cc54b0d175e9036780d91"
+    },
+    {
+      "path": "dist/vendor-18.js",
+      "sha256": "9887a60c91bb2a0ff672ad8617a0f3a5b1cb200af86a162587a625bfb7e220f0"
     },
     {
       "path": "dist/vendor-2.js",
-      "sha256": "1c1dd7901bafa8f166f7cef373e9003d2ecbad04eda7e709613d0854885204f3"
+      "sha256": "a8578fcc110c9a8eb5a39f9273c743886c5f1f987efabfda4ef0a8b0b360d8f8"
     },
     {
       "path": "dist/vendor-3.js",
-      "sha256": "1d5b8340a6b79fad1452d0dd92efe15443af3415452a130f7a87b906b3b6d04f"
+      "sha256": "5d4f1a8d53787508940933b54b27e154c090c42c3f9a694c67e9709f0a31e759"
     },
     {
       "path": "dist/vendor-4.js",
-      "sha256": "1f6c3dc1386fffe1c1ad6ba0cd78f3a6a28b970f4aab8d22e4c91feabb63961b"
+      "sha256": "e70c58111e92c7d7e83c1c3feeab07522b0825ba463448532e7eb50ebea4871b"
     },
     {
       "path": "dist/vendor-5.js",
-      "sha256": "83591d25405553bd04673a09a6fa516667816cfd4c9f16bf9f9e8fd91980f2c2"
+      "sha256": "8e0ca6c5da8586e4e13deef5bc9019de02581fd34061088c28e5ce1b041d7106"
     },
     {
       "path": "dist/vendor-6.js",
-      "sha256": "da8b5b769d45cba5c87309e3ed16ed6eab075f0f92f9467d0989fe84b313f306"
+      "sha256": "2d647709ded5f775e104be33f12a3dde3892d9cf83c2e358a8fb65701e4aff2d"
     },
     {
       "path": "dist/vendor-7.js",
-      "sha256": "fbf855671fcdd85da98d97d12862c8b1bea71dd92b96f86e08f6fd7f5c0b4ec5"
+      "sha256": "5075c8b32abb59dfffdd87a517d4673fd67928eb00559c2dd30cbfa28a4cad38"
     },
     {
       "path": "dist/vendor-8.js",
-      "sha256": "04fe3a67e2400ca5fc34486178e7521c81132452212b86f621599bab926bd134"
+      "sha256": "fbf855671fcdd85da98d97d12862c8b1bea71dd92b96f86e08f6fd7f5c0b4ec5"
     },
     {
       "path": "dist/vendor-9.js",
-      "sha256": "6911f16edf9aa899b3cc1bfb79b58203274e686ab551907e7f40c55b7454b379"
+      "sha256": "aa46b49c457540649e0012daed4ccebe450f529c93ad7830cb79e179da2f87c4"
     }
   ],
   "build": {
