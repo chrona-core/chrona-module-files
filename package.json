@@ -22,6 +22,8 @@
     "@codemirror/lang-javascript": ["javascript"],
     "@codemirror/lang-json": ["json"],
     "@codemirror/merge": ["unifiedMergeView"],
+    "@codemirror/language": ["syntaxHighlighting"],
+    "@lezer/highlight": ["classHighlighter"],
     "@codemirror/state": ["EditorState"]
   },
   "scripts": {
@@ -33,6 +35,8 @@
     "@codemirror/lang-json": "6.0.2",
     "@codemirror/lang-markdown": "6.5.3",
     "@codemirror/merge": "6.13.0",
+    "@codemirror/language": "6.13.1",
+    "@lezer/highlight": "1.2.5",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.3",
     "@headless-tree/core": "1.8.1",

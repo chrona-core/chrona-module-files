@@ -115,7 +115,7 @@ export default defineChronaPage(function FilesPage() {
   const {id, props} = useModuleHost();
   if (id === 'workspace') {
     const input = props.input as WorkspaceInput;
-    return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage scope={input.scope} source={input.file}/>;
+    return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage navigateFile={input.navigateFile} scope={input.scope} source={input.file}/>;
   }
   return id === 'preview' ? <PreviewPage/> : id === 'sidebar' ? <DirectoryPanel /> : <Library/>;
 });

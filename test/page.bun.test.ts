@@ -217,6 +217,9 @@ test('preview errors use the public code and fall back to HTTP status for an unr
   await withFiles(() => async (page, open) => {
     await open({ path: 'denied' });
     await page.getByRole('alert').getByText('执行服务的系统账户没有读取权限。请检查文件和上级目录权限。').waitFor();
+    await page.route(url => url.pathname === endpoint, route => route.fulfill({ status: 503, json:{code:'provider_offline'} }));
+    await page.getByRole('button', { name: '重试' }).click();
+    await page.getByRole('alert').getByText('无法连接执行节点，请检查远端服务状态和网络。').waitFor();
     await page.route(url => url.pathname === endpoint, route => route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Fixture error</h1>' }));
     await page.getByRole('button', { name: '重试' }).click();
     await page.getByRole('alert').getByText('无法读取预览（HTTP 502）。').waitFor();

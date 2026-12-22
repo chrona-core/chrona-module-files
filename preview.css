@@ -52,7 +52,28 @@
 .preview-directory .ui-picker-viewport { max-height: min(38rem, 65dvh); }
 
 .preview-source { flex:1; min-height:0; overflow:hidden; }
-.preview-source .cm-editor { height:100%; color:var(--fg); }
-.preview-source .cm-gutters { background:var(--surface-tint); color:var(--muted); border-color:var(--line); }
+.preview-source .cm-editor { height:100%; }
+:is(.preview-source,.files-edit) .cm-editor { color:var(--fg); background:var(--bg-canvas); }
+:is(.preview-source,.files-edit) .cm-content { caret-color:var(--fg); }
+:is(.preview-source,.files-edit) .cm-cursor { border-color:var(--fg); }
+:is(.preview-source,.files-edit) .cm-gutters { background:var(--surface-tint); color:var(--muted); border-color:var(--line); }
+:is(.preview-source,.files-edit) :is(.cm-activeLine,.cm-activeLineGutter,.cm-selectionBackground) { background:var(--accent-soft); }
+.cm-editor .tok-keyword, .cm-editor .tok-operator { color:light-dark(#6422a5,#d6baff); }
+.cm-editor :is(.tok-variableName,.tok-propertyName) { color:light-dark(#2349a1,#9acaff); }
+.cm-editor :is(.tok-string,.tok-string2) { color:light-dark(#942539,#ffaeb3); }
+.cm-editor :is(.tok-number,.tok-bool,.tok-typeName,.tok-atom) { color:light-dark(#00675c,#84e6ce); }
+.cm-editor .tok-comment { color:light-dark(#55596d,#bfc2d6); font-style:italic; }
+.preview-page[data-workspace=true] { container: preview / inline-size; }
+.preview-page .preview-filename, .preview-page .preview-compact { display:none; }
+.preview-actions > [role=status]:empty { display:none; }
+@container preview (width < 32rem) {
+  .preview-page .preview-readonly, .preview-actions .preview-label, .preview-path .preview-crumbs { display:none; }
+  .preview-actions .preview-compact, .preview-path .preview-filename { display:block; }
+  .preview-actions .preview-filename { overflow:hidden; text-overflow:ellipsis; }
+  .preview-actions .preview-path { min-width:0; }
+  .preview-actions :is(a,button):has(.preview-compact) { display:grid; place-items:center; padding:0; min-inline-size:32px; min-block-size:32px; }
+}
+@media (max-width:767px) {
+  .preview-page .preview-actions :is(a,button) { min-inline-size:44px; min-block-size:44px; }
+}
 .preview-source .cm-scroller { line-height:1.65; font-size:13px; overflow:auto; }
-.preview-source .cm-activeLine, .preview-source .cm-activeLineGutter { background:var(--accent-soft); }

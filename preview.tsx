@@ -1,5 +1,6 @@
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { ReadOnlySource } from './editor';
+import { Copy, Download } from 'lucide-react';
 import { OpenWith } from './open-with';
 import { Alert, Button, Table, FilterablePicker, Input, Markdown, StatusBanner, useLocale, useModuleHost } from '@chrona/web-ui';
 
@@ -164,7 +165,7 @@ function RelatedImage({path, alt, open,props}: {path:string; alt:string; open(pa
 
 // Reuse text only after a fresh authorized stat of the same revision.
 const recent = new Map<string, { revision: string; text: string; top: number; source: boolean }>();
-export default function PreviewPage({source, scope}: {source?:Record<string,unknown>; scope?:string}) {
+export default function PreviewPage({source, scope, navigateFile}: {navigateFile?(path:string):void; source?:Record<string,unknown>; scope?:string}) {
   const host = useModuleHost();
   const props = source ?? host.props;
   const zh = useLocale() === 'zh-CN';
@@ -270,14 +271,14 @@ export default function PreviewPage({source, scope}: {source?:Record<string,unkn
     const number = index + 1;
     return <span key={number} ref={number === currentLine ? marked : undefined} className={currentLine && number >= currentLine && number <= (find ? currentLine : selection.endLine ?? currentLine) ? 'preview-line marked' : 'preview-line'}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></span>;
   })}</pre>;
-  return <section className="preview-page" ref={page}>
+  return <section className="preview-page" data-workspace={!!source} ref={page}>
     <div className="preview-actions">
       {stack.length > 1 && <Button size="sm" variant="outline" onClick={() => setStack(previous => previous.slice(0, -1))}>{zh?'返回':'Back'}</Button>}
-      <span className="preview-path" title={path} aria-label={path}>{source ? path.split(/[/\\]/).filter(Boolean).slice(-4).join('  ›  ') : path}</span>
+      <span className="preview-path" title={path} aria-label={path}><span className="preview-filename">{file?.name ?? path.split(/[/\\]/).pop()}</span><span className="preview-crumbs">{source ? path.split(/[/\\]/).filter(Boolean).slice(-4).join('  ›  ') : path}</span></span>
       <span className="preview-readonly">{zh?'只读':'Read only'}</span>
-      <Button size="sm" variant="outline" onClick={() => void copy()}>{zh?'复制路径':'Copy path'}</Button>
+      <Button size="sm" variant="outline" aria-label={zh?'复制路径':'Copy path'} title={zh?'复制路径':'Copy path'} onClick={() => void copy()}><Copy className="preview-compact"/><span className="preview-label">{zh?'复制路径':'Copy path'}</span></Button>
       {markdown && <Button size="sm" variant="outline" onClick={() => setShowSource(value => !value)}>{rendered ? (zh?'源码':'Source') : 'Markdown'}</Button>}
-      {file && file.kind !== 'directory' && file.url && <a href={file.url} download={file.name} onClick={async event=>{
+      {file && file.kind !== 'directory' && file.url && <a aria-label={zh?'下载':'Download'} title={zh?'下载':'Download'} href={file.url} download={file.name} onClick={async event=>{
         if(!file.expires || file.expires>Date.now()+2000)return;
         event.preventDefault();
         const signal=result!.signal;
@@ -289,7 +290,7 @@ export default function PreviewPage({source, scope}: {source?:Record<string,unkn
           if(next.revision!==file.revision || !next.url?.startsWith('/api/web/file-preview/'))throw Error();
           const link=document.createElement('a');link.href=next.url;link.download=file.name;link.click();
         }catch{if(!signal.aborted)setError(zh?'文件已变化或不可用，请重新加载。':'File changed or unavailable. Reload the preview.');}
-      }}>{zh?'下载':'Download'}</a>}
+      }}><Download className="preview-compact" size={16}/><span className="preview-label">{zh?'下载':'Download'}</span></a>}
       {!source && !!props.baseDir && !!props.providerId && <Button variant="outline" size="sm" onClick={()=>{
         const query = new URLSearchParams({provider:String(props.providerId),folder:String(props.baseDir)});
         if (props.run) query.set('run',JSON.stringify(props.run));
@@ -302,8 +303,8 @@ export default function PreviewPage({source, scope}: {source?:Record<string,unkn
       {find && <><span role="status">{matches.length ? (hit % matches.length)+1 : 0}/{matches.length}</span>
         <Button size="sm" variant="outline" disabled={!matches.length} onClick={()=>setHit(hit+1)}>{zh?'下一个':'Next'}</Button></>}
     </div>}
-    {error && <div role="alert">{error} <Button size="sm" onClick={() => retry(value => value + 1)}>{zh?'重试':'Retry'}</Button></div>}
-    {busy && <p role="status">{zh?'正在读取执行节点…':'Reading from host…'}</p>}
+    {error && <StatusBanner tone="danger" title={error} action={<Button size="sm" onClick={() => retry(value => value + 1)}>{zh?'重试':'Retry'}</Button>}/>}
+    {busy && <StatusBanner title={zh?'正在读取执行节点…':'Reading from host…'}/>}
     {mediaError && <Alert>{zh?'无法播放':'Playback unavailable'} <Button onClick={()=>retry(value=>value+1)}>{zh?'重试':'Retry'}</Button></Alert>}
     {result?.listing && <div className="preview-directory" ref={directory}><FilterablePicker groups={[{ id: 'entries', items: result.listing.entries, notice: result.listing.truncated ? (zh?'目录内容已截断。':'Partial directory listing.') : undefined }]}
       getKey={entry => `${entry.name}:${entry.path}`} getSearchText={entry => entry.name} onSelect={entry => browse(entry.path)}
@@ -318,8 +319,8 @@ export default function PreviewPage({source, scope}: {source?:Record<string,unkn
       if (/^https?:\/\//i.test(href)) return false;
       if (/^[a-z][a-z\d+.-]*:|^[#?\\/]/i.test(href)) return true;
       try {
-        const relative = decodeURIComponent(href.split(/[?#]/)[0]);
-        if (relative && !/^[a-z][a-z\d+.-]*:|^[\\/]|[\p{Cc}\p{Cf}]/iu.test(relative)) browse(file.path.replace(/[^/\\]+$/, '') + relative);
+        const relative = decodeURIComponent(href.split(/[?#]/)[0]).replace(/^(?:\.\/)+/, '');
+        if (relative && !/^[a-z][a-z\d+.-]*:|^[\\/]|[\p{Cc}\p{Cf}]/iu.test(relative)) (navigateFile ?? browse)(file.path.replace(/[^/\\]+$/, '') + relative);
       } catch { setError(zh?'链接无效':'Invalid link'); }
       return true;
     }} renderImage={(src,alt)=>{

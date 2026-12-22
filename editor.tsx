@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Markdown, Select, Stack, Textarea, useLocale } from '@chrona/web-ui';
 
+async function highlighting() {
+  const [{syntaxHighlighting}, {classHighlighter}] = await Promise.all([import('@codemirror/language'), import('@lezer/highlight')]);
+  return syntaxHighlighting(classHighlighter);
+}
+
 const languages = {
   markdown: async () => (await import('@codemirror/lang-markdown')).markdown(),
   json: async () => (await import('@codemirror/lang-json')).json(),
@@ -18,11 +23,11 @@ export function ReadOnlySource({name, text, children, top}: { name:string; text:
     let disposed = false;
     let view: import('codemirror').EditorView | undefined;
     async function load() {
-      const [{ EditorView, basicSetup }, { EditorState }, syntax] = await Promise.all([
-        import('codemirror'), import('@codemirror/state'), language ? languages[language as keyof typeof languages]() : [],
+      const [{ EditorView, basicSetup }, { EditorState }, syntax, colors] = await Promise.all([
+        import('codemirror'), import('@codemirror/state'), language ? languages[language as keyof typeof languages]() : [], highlighting(),
       ]);
       if (disposed || !parent.current) return;
-      view = new EditorView({ parent:parent.current, doc:text, extensions:[basicSetup, syntax,
+      view = new EditorView({ parent:parent.current, doc:text, extensions:[basicSetup, syntax, colors,
         EditorState.readOnly.of(true), EditorView.editable.of(false),
         EditorView.contentAttributes.of({ 'aria-label':name, 'aria-readonly':'true', tabindex:'0' }),
       ] });
@@ -54,12 +59,12 @@ export function Editor({ name, label, value, baseline, change, pending, renderIm
     let disposed = false;
     let view: import('codemirror').EditorView | undefined;
     async function start() {
-      const [{EditorView, basicSetup}, syntax, merge] = await Promise.all([
+      const [{EditorView, basicSetup}, syntax, merge, colors] = await Promise.all([
         import('codemirror'), Object.hasOwn(languages, language) ? languages[language as keyof typeof languages]() : [],
-        diff ? import('@codemirror/merge') : null,
+        diff ? import('@codemirror/merge') : null, highlighting(),
       ]);
       if (disposed || !parent.current) return;
-      view = new EditorView({parent:parent.current, doc:latest.current, extensions:[basicSetup, syntax,
+      view = new EditorView({parent:parent.current, doc:latest.current, extensions:[basicSetup, syntax, colors,
         EditorView.contentAttributes.of({'aria-label':label}), EditorView.lineWrapping,
         merge ? merge.unifiedMergeView({original:baseline, mergeControls:false}) : [],
         EditorView.updateListener.of(update => {
