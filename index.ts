@@ -1,9 +1,10 @@
 import { on, onDisconnect, chrona, ModelError } from "chrona";
 import { boundedUpload, createHttpTransfers } from "chrona/transport";
+import { storage } from "chrona/storage";
 import { createFiles } from "./files";
 import { PAGE, SIDEBAR, PREVIEW, WORKSPACE } from "./page";
 
-const files = createFiles(chrona.paths.content, chrona.paths.data);
+const files = createFiles(storage.resource("documents", "tree"), storage.resource("versions", "tree"));
 const transfers = createHttpTransfers();
 onDisconnect(transfers.close);
 on("tool", async event => {

@@ -27,7 +27,6 @@
     "@codemirror/state": ["EditorState"]
   },
   "scripts": {
-    "build": "bun build-ui.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

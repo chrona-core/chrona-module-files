@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { writeFile } from "node:fs/promises";
-import { paths, startModule } from "chrona/testing";
-import meta from "./meta.json";
+import { startModule } from "chrona/testing";
+import { storage } from "chrona/storage";
+const meta = await Bun.file(new URL("./meta.json", import.meta.url)).json();
 
 let failRegistration = false;
 const module = await startModule("index.ts", { stubs: { "web.page-set": () => {
@@ -35,7 +36,7 @@ try {
   await tool("write", { path: "long.txt", content: '😀"\\\n'.repeat(3000) });
   const long = await tool("read", { path: "long.txt" });
   assert.equal(long.truncated, true); assert.ok(long.content.endsWith("[truncated]"));
-  await writeFile(`${paths.content}/binary.bin`, Buffer.from([0, 255, 1]));
+  await writeFile(`${storage.resource("documents", "tree")}/binary.bin`, Buffer.from([0, 255, 1]));
   const binary = await tool("read", { path: "binary.bin" });
   assert.equal(binary.size, 3); assert.equal(typeof binary.mime, "string"); assert.equal(binary.content, undefined);
   for (let i = 0; i < 25; i++) await tool("write", { path: "versions.txt", content: String(i) });

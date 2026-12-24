@@ -1,4 +1,4 @@
-{
+export const moduleConfig = {
   "manifestVersion": 1,
   "version": "0.2.0",
   "provides": {
@@ -13,7 +13,14 @@
   "entry": "index.ts",
   "content": true,
   "register": true,
-  "registrationKeys": { "web.page-set": ["main", "sidebar", "preview", "workspace"] },
+  "registrationKeys": {
+    "web.page-set": [
+      "main",
+      "sidebar",
+      "preview",
+      "workspace"
+    ]
+  },
   "uses": [
     "web.page-set"
   ],
@@ -316,7 +323,10 @@
           "content": {
             "type": "string"
           },
-          "expectedContent": {"type":"string", "description":"Only save if the complete original text still matches."}
+          "expectedContent": {
+            "type": "string",
+            "description": "Only save if the complete original text still matches."
+          }
         },
         "required": [
           "path",
@@ -327,7 +337,9 @@
     {
       "name": "copy",
       "agentTool": false,
-      "visibility": ["owner"],
+      "visibility": [
+        "owner"
+      ],
       "description": "Copy a document to a new library path without overwriting.",
       "examples": [
         {
@@ -399,7 +411,9 @@
     {
       "name": "mkdir",
       "agentTool": false,
-      "visibility": ["owner"],
+      "visibility": [
+        "owner"
+      ],
       "description": "Create a new document folder without overwriting.",
       "examples": [
         {
@@ -759,5 +773,15 @@
       }
     }
   ],
-  "admin": false
-}
+  "admin": false,
+  "metadata": {
+    "schema": 1,
+    "title": "Files",
+    "titleZh": "文件",
+    "description": "在浏览器中浏览、编辑和整理文档，并查看文件历史。",
+    "descriptionEn": "Browse, edit, and organize documents and view file history.",
+    "category": "Productivity",
+    "categoryZh": "效率工具",
+    "icon": "folder-open"
+  }
+};

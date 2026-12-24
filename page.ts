@@ -1,13 +1,13 @@
 import { chrona } from 'chrona';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import material from './chrona-material.json';
 const read = (path: string) => readFileSync(join(chrona.paths.module, path), 'utf8');
+const material: { artifacts: { path: string }[] } = JSON.parse(read('chrona-material.json'));
 const javascript = read('dist/page.js'), css = read('dist/page.css');
 const vendorCss = read('dist/page.vendor.css');
 const vendorJavascript = Object.fromEntries(material.artifacts.filter(({path}) => path.startsWith('dist/vendor-'))
   .map(({path}) => [path.slice(5), read(path)]));
-import meta from "./meta.json";
+const meta = JSON.parse(read("meta.json"));
 
 export const PAGE = {
   id: "main", title: meta.title, description: meta.descriptionEn, ...('icon' in meta ? { icon: meta.icon } : {}),

@@ -7,7 +7,7 @@
 - **ID 前缀**：`FILES`
 - **最近核对**：2026-12-05（commit: `7f97286d770f13d766f6136dc61246c218fb51eb`）
 
-静态核对 `module.json`、`index.ts`、`files.ts`、`page.ts`、`page-ui.tsx` 与现有测试。`tested` 表示已有对应自动化断言，本次未运行测试，未确认通过；`implemented` 表示已有代码但对应自动化断言不足；`planned` 表示明确目标尚未实现。没有隔离验收证据。路径相对本仓。
+静态核对 `module.config.ts`、`storage.config.ts`、`index.ts`、`files.ts`、`page.ts`、`page-ui.tsx` 与现有测试。`tested` 表示已有对应自动化断言，本次未运行测试，未确认通过；`implemented` 表示已有代码但对应自动化断言不足；`planned` 表示明确目标尚未实现。没有隔离验收证据。路径相对本仓。
 
 ## 1. 职责范围与非目标
 
@@ -26,7 +26,7 @@
 
 | ID | 场景 / 前置条件 (Given) | 触发动作 (When) | 预期表现 (Then) | 异常 / 边界表现 | 验证层级与用例 | 状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| FILES-001 | 文档目录存在 | `files.list`（省略 `dir` 为根） | 返回 `dir,parent,entries,truncated`；条目按名称排序，含名称、类型及完整相对路径，根的 `parent` 为 `null` | 空目录为空数组；不安全条目跳过，目录本身缺失/不安全返回 `error`；JSON 结果接近 16 KiB 时截断 | `Unit` `files.bun.test.ts` — `Files maps legal paths to disk and returns the same paths through list and read`（基本路径映射） | `tested` |
+| FILES-001 | 具名 `documents` 目录存在，历史版本单独保存在 `versions` 树 | `files.list`（省略 `dir` 为根） | 返回 `dir,parent,entries,truncated`；条目按名称排序，含名称、类型及完整相对路径，根的 `parent` 为 `null` | 空目录为空数组；不安全条目跳过，目录本身缺失/不安全返回 `error`；JSON 结果接近 16 KiB 时截断 | `Unit` `files.bun.test.ts` — `Files maps legal paths to disk and returns the same paths through list and read`（基本路径映射） | `tested` |
 | FILES-002 | 文件存在且可读 | `files.read` | 文本返回字节 `size`、`mime`、`content,truncated`；二进制返回大小及 MIME | 非 UTF-8 或包含不适合文本预览的控制字节仅返回元数据；超预算文本标 `truncated:true` 和 `[truncated]`，JSON 不超过 16 KiB；缺失或不安全文件返回 `error` | `Unit` `integration/builtin-files.bun.test.ts` — `files rejects unsafe paths, links, oversized output; caps persisted versions and restores after restart`；`files.bun.test.ts` — `Files maps legal paths to disk and returns the same paths through list and read` | `tested` |
 | FILES-003 | 目标为合法文档路径 | `files.write` | 创建父目录或替换 UTF-8 文件，返回 `{ok:true}`，保存变更前后版本；内容相同不增加历史版本 | 非字符串正文、非法/不安全路径失败并返回 `error` | `Unit` `files.bun.test.ts` — `Files maps legal paths to disk and returns the same paths through list and read`、`Files rejects generated noncanonical paths before writing to disk`；`Integration` `integration/files-runtime.bun.test.ts` — `Files SDK preserves commit order, snapshots an external write once, and restores its bytes after restart` | `tested` |
 | FILES-004 | 源文件/目录存在，目标尚未占用 | `files.move` | 移动文件或目录，返回 `{ok:true}`；源树文件记录删除标记，目标路径记录新版本 | 源缺失、目标占用或路径不安全返回 `error`；同一目标竞争仅一个移动成功，后续恢复仍可执行；失败时不能据错误推断所有历史均未写入 | `Integration` `integration/files-runtime.bun.test.ts` — `Files SDK allows one of two competing moves and accepts a restore after the conflict`；`integration/builtin-files.bun.test.ts` — `files fresh workspace: explicit external installation, owner tools, history and trash` | `tested` |
