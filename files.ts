@@ -9,8 +9,8 @@ type Version = { version: string; at: string; size: number; deleted: boolean; ha
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= 16_384;
-function checkTargetInfo(info: Awaited<ReturnType<typeof lstat>>) {
-  if (info.isSymbolicLink() || (!info.isFile() && !info.isDirectory()) || (info.isFile() && info.nlink !== 1)) throw new Error("Unsafe content path");
+function safeTarget(info: Awaited<ReturnType<typeof lstat>>) {
+  return info.isDirectory() || (info.isFile() && info.nlink === 1);
 }
 
 type ToolArgs = Record<string, unknown>;
@@ -30,7 +30,7 @@ class FilesRuntime {
   }
   private async target(path: string, parents = false) {
     const base = await lstat(this.root);
-    if (!base.isDirectory() || base.isSymbolicLink()) throw new Error("Unsafe content root");
+    if (!base.isDirectory()) throw new Error("Unsafe content root");
     let current = this.root;
     const parts = path.split("/").filter(Boolean);
     for (const [index, part] of parts.entries()) {
@@ -43,7 +43,7 @@ class FilesRuntime {
         if (!parents) throw error;
         await mkdir(current); info = await lstat(current);
       }
-      checkTargetInfo(info);
+      if (!safeTarget(info)) throw new Error("Unsafe content path");
     }
     return current;
   }
@@ -92,13 +92,27 @@ class FilesRuntime {
     for (const entry of await readdir(full)) result.push(...await this.tree(posix.join(path, this.relative(entry))));
     return result;
   }
-  private async put(path: string, value: Uint8Array) {
+  private async put(path: string, value: Uint8Array, at: string) {
+    await this.record(path, at);
     const handle = await open(await this.target(path, true), constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o644);
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.nlink !== 1) throw new Error("Not a safe file");
       await handle.truncate(0); await handle.writeFile(value);
     } finally { await handle.close(); }
+    await this.record(path, at);
+    return { ok: true };
+  }
+  private async copy(from: string, to: string, at: string) {
+    const source = await this.target(from);
+    if (!(await lstat(source)).isFile()) throw new Error("Expected a file");
+    const destination = await this.target(to, true);
+    await copyFile(source, destination, constants.COPYFILE_EXCL);
+    await this.recordCreated(to, destination, at);
+  }
+  private async recordCreated(path: string, destination: string, at: string) {
+    try { await this.record(path, at); }
+    catch (error) { await rm(destination, { force: true }); throw error; }
   }
   private async move(from: string, to: string, at: string) {
     if (from === '.trash' || to.startsWith(from + '/')) throw new Error('Invalid move');
@@ -122,7 +136,7 @@ class FilesRuntime {
       // Never expose .git or follow links, including links to other content areas.
       if (name === ".git" || name.includes("\\") || (dir ? dir.length + 1 : 0) + name.length > 2000) continue;
       const info = await lstat(join(this.root, dir, name));
-      if (info.isSymbolicLink() || (!info.isFile() && !info.isDirectory()) || (info.isFile() && info.nlink !== 1)) continue;
+      if (!safeTarget(info)) continue;
       entries.push({ name, kind: info.isDirectory() ? "directory" : "file", path: dir ? `${dir}/${name}` : name });
       if (!fits({ dir, parent: dir, entries, truncated: false })) { entries.pop(); truncated = true; break; }
     }
@@ -157,18 +171,15 @@ class FilesRuntime {
       const original = await this.read(path);
       if (!('content' in original) || !('truncated' in original) || original.truncated || original.content !== args.expectedContent) throw new Error('Document changed');
     }
-    await this.record(path, at); await this.put(path, Buffer.from(args.content)); await this.record(path, at);
-    return { ok: true };
+    return this.put(path, Buffer.from(args.content), at);
   }
   private async restore(path: string, args: ToolArgs, at: string) {
     const version = (await this.versions(path)).find(item => item.version === args.version && !item.deleted);
     if (!version) throw new Error("Version not found");
     const value = await readFile(join(this.versionDir(path), version.version));
-    await this.record(path, at); await this.put(path, value); await this.record(path, at);
-    return { ok: true };
+    return this.put(path, value, at);
   }
   private async remove(path: string, at: string) {
-    // shortcut: delete goes to .trash; becomes an approved action in v2-5
     const trash = `.trash/${randomUUID()}/${path}`;
     await this.move(path, trash, at); return { ok: true, path: trash };
   }
@@ -206,41 +217,35 @@ class FilesRuntime {
           throw error;
         }
         await rm(temporary);
-        try { await this.record(path, at); }
-        catch (error) { await rm(destination, { force: true }); throw error; }
+        await this.recordCreated(path, destination, at);
         return { path };
       });
     } finally { await rm(temporary, { force: true }); }
   }
   async tool(id: string, args: ToolArgs, at: string): Promise<unknown> {
     try {
-      const handlers: Record<string, () => Promise<unknown>> = {
-        list: () => this.list(args),
-        mkdir: async () => {
-          await mkdir(await this.target(this.relative(args.path), true));
-          return { ok: true };
-        },
-        copy: async () => {
-          const from = this.relative(args.from), to = this.relative(args.to);
-          const source = await this.target(from);
-          if (!(await lstat(source)).isFile()) throw new Error('Expected a file');
-          const destination = await this.target(to, true);
-          await copyFile(source, destination, constants.COPYFILE_EXCL);
-          try { await this.record(to, at); }
-          catch (error) { await rm(destination, { force: true }); throw error; }
-          return { ok: true };
-        },
-        move: async () => { const from = this.relative(args.from), to = this.relative(args.to); await this.move(from, to, at); return { ok: true }; },
-        read: () => this.read(this.relative(args.path)),
-        history: async () => ({ versions: await this.versions(this.relative(args.path)) }),
-        write: () => this.write(this.relative(args.path), args, at),
-        restore: () => this.restore(this.relative(args.path), args, at),
-        delete: () => this.remove(this.relative(args.path), at),
-      };
-      if (!Object.hasOwn(handlers, id)) { this.relative(args.path); throw new Error("Unknown files tool"); }
-      if (!['write', 'restore', 'move', 'delete', 'mkdir', 'copy'].includes(id)) return await handlers[id]!();
+      if (id === "list") return await this.list(args);
+      if (id === "read") return await this.read(this.relative(args.path));
+      if (id === "history") return { versions: await this.versions(this.relative(args.path)) };
       // A mutation owns both the file bytes and the shared history index until completion.
-      return await this.mutate(handlers[id]!);
+      return await this.mutate(async () => {
+        if (id === "move" || id === "copy") {
+          const from = this.relative(args.from), to = this.relative(args.to);
+          if (id === "move") await this.move(from, to, at);
+          else await this.copy(from, to, at);
+          return { ok: true };
+        }
+        const path = this.relative(args.path);
+        switch (id) {
+          case "mkdir":
+            await mkdir(await this.target(path, true));
+            return { ok: true };
+          case "write": return this.write(path, args, at);
+          case "restore": return this.restore(path, args, at);
+          case "delete": return this.remove(path, at);
+          default: throw new Error("Unknown files tool");
+        }
+      });
     } catch (error) {
       console.error(JSON.stringify({ component: 'files', event: 'tool_failed', tool: id, error: String(error) }));
       return { error: (error instanceof Error ? error.message : String(error)).slice(0, 1000) };

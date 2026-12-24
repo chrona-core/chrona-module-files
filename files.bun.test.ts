@@ -123,3 +123,19 @@ if (process.platform !== 'win32') {
     });
   });
 }
+
+test('[FILES-107] listing and opening agree on links and regular files', async () => {
+  await withFilesRoot(async ({ content, data }) => {
+    const files = createFiles(content, data);
+    await fs.writeFile(join(content, 'a.txt'), 'original');
+    await fs.link(join(content, 'a.txt'), join(content, 'alias.txt'));
+    await fs.symlink('a.txt', join(content, 'link.txt'));
+    expect(await files.tool('list', {}, at)).toMatchObject({ entries: [] });
+    for (const path of ['a.txt', 'alias.txt', 'link.txt']) {
+      expect(await files.tool('read', { path }, at)).toEqual({ error: 'Unsafe content path' });
+    }
+    await fs.unlink(join(content, 'alias.txt'));
+    expect(await files.tool('list', {}, at)).toMatchObject({ entries: [{ name: 'a.txt' }] });
+    expect(await files.tool('read', { path: 'a.txt' }, at)).toMatchObject({ content: 'original' });
+  });
+});
