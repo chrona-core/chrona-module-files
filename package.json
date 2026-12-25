@@ -8,7 +8,8 @@
     "lucide-react": "1.75.0",
     "playwright": "1.65.2",
     "react": "19.2.0",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "zod": "4.6.7"
   },
   "chronaPageSharedChunks": true,
   "chronaPageVendorStyles": ["@open-file-viewer/core/style.css"],
