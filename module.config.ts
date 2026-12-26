@@ -56,6 +56,7 @@ export default defineModule({
         },
       ],
       input: z.strictObject({
+        filter: z.string().describe("Case-insensitive name substring applied before truncation.").optional(),
         dir: z.string().describe("Directory relative to the content root. Omit or use an empty string for the root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed.").optional(),
       }),
       output: z.union([

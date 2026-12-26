@@ -49,7 +49,7 @@ const dictionary = {
     fileError: "Could not load file.",
     operationError: "The operation failed. Try again.",
     noTextPreview: "No text preview is available for this file.",
-    partialFile: "Only the beginning is shown. Editing is unavailable.",
+    partialFile: "Preview only. Edit loads the full text.",
     changedFile: "This file changed. Copy your draft, cancel editing, and review the current file.",
     editor: "Content",
     clean: "No unsaved edits",
@@ -95,7 +95,7 @@ const dictionary = {
     fileError: "读取文件失败。",
     operationError: "操作失败，请重试。",
     noTextPreview: "此文件没有文本预览。",
-    partialFile: "只显示文件开头，无法编辑。",
+    partialFile: "仅预览文件开头，编辑时将加载全文。",
     changedFile: "文件已更新。请复制草稿后取消编辑，重新打开文件核对。",
     editor: "内容",
     clean: "尚未修改内容",
@@ -251,7 +251,7 @@ function Project({providerId,path,run}:{providerId:string;path:string;run?:unkno
 }
 
 const keepsLibrary = (url:URL) => /^\/p\/files\/main(?:\/|$)/.test(url.pathname) && !url.searchParams.has('provider');
-type Edit = { draft:string; baseline:string; conflict:boolean };
+type Edit = { draft:string; baseline:string; conflict:boolean; fullRead?:boolean };
 
 function Documents() {
   const zh = useLocale()==='zh-CN';
@@ -287,9 +287,11 @@ function Documents() {
   const under = (path:string,root:string) => path===root || path.startsWith(root+'/');
   const hasEditor = (root:string) => [...edits.keys()].some(path=>under(path,root));
   const confirm = useConfirmation();
-  const listing = useModuleQuery<Listing>("list", { dir }, { placeholderData: undefined });
+  const term = filter.trim();
+  const listing = useModuleQuery<Listing>("list", term ? { dir, filter: term } : { dir }, { placeholderData: undefined });
   const document = useModuleQuery<Document>("read", { path: file }, { enabled: !!file, placeholderData: undefined });
-  const write = useModuleMutation("write");
+  const write = useModuleMutation<{ ok: true } | { error: string }>("write");
+  const [readFailed, setReadFailed] = useState(false);
   const trash = useModuleMutation("delete");
   const [checking, setChecking] = useState(false);
   const uploadInput = useRef<HTMLInputElement>(null);
@@ -313,6 +315,7 @@ function Documents() {
   });
   useEffect(() => {
     if(file) setTabs(previous=>previous.includes(file)?previous:[...previous,file]);
+    setReadFailed(false);
     setFolder('');
     setUploadError("");
     act(undefined); setZoom(undefined);
@@ -378,20 +381,42 @@ function Documents() {
     return <Button type="button" variant="ghost" className="files-related" onClick={()=>setZoom(path)}><img src={host.fileUrl('files/'+path)} alt={alt || path}/></Button>;
   };
   const markdown = /\.(md|markdown|mdx)$/i.test(file);
-  const term = filter.trim().toLocaleLowerCase();
-  const entries = (listing.data?.entries ?? []).filter(item => item.name !== '.trash' && item.name.toLocaleLowerCase().includes(term));
+  const entries = (listing.data?.entries ?? []).filter(item => item.name !== '.trash');
+
+  const editDocument = async (text: string) => {
+    if (document.data?.truncated) {
+      setChecking(true);
+      setReadFailed(false);
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw Error(response.statusText);
+        text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await response.arrayBuffer());
+        if (/[\x00-\x08\x0e-\x1f]/.test(text)) throw Error('Not a text document');
+      } catch (error) {
+        console.error('Files: full text unavailable', error);
+        setReadFailed(true);
+        return;
+      } finally { setChecking(false); }
+    }
+    changeEdit({ baseline: text, draft: text, conflict: false, fullRead: document.data?.truncated });
+  };
 
   const save = async () => {
-    if (draft === undefined || pending || conflict) return;
+    if (draft === undefined || baseline === undefined || pending || conflict) return;
     setChecking(true);
     const current = await document.refetch();
     setChecking(false);
-    if (!current.isSuccess) return;
-    if (current.data.truncated || current.data.content !== baseline) {
-      changeEdit({draft,baseline:baseline!,conflict:true});
+    if (!current.isSuccess || 'error' in current.data) return;
+    // A partial preview cannot be compared to a full draft. The writer checks the full bytes.
+    if (current.data.truncated ? !edits.get(file)?.fullRead : current.data.content !== baseline) {
+      changeEdit({ draft, baseline, conflict: true });
       return;
     }
-    write.mutate({ path: file, content: draft, expectedContent:baseline }, { onSuccess: async () => {
+    write.mutate({ path: file, content: draft, expectedContent: baseline }, { onSuccess: async result => {
+      if ('error' in result) {
+        if (result.error === 'Document changed') changeEdit({ draft, baseline, conflict: true });
+        return;
+      }
       changeEdit();
       await document.refetch();
     } });
@@ -506,7 +531,7 @@ function Documents() {
         {content !== undefined && markdown && !editing && <Button size="sm" variant="outline" onClick={toggleView}>
           {view === "preview" ? t("source") : t("preview")}
         </Button>}
-        {content !== undefined && !document.data?.truncated && !editing && <Button size="sm" variant="primary" onClick={() => changeEdit({baseline:content,draft:content,conflict:false})}>{t("edit")}</Button>}
+        {content !== undefined && !editing && <Button size="sm" variant="primary" disabled={pending} onClick={() => void editDocument(content)}>{t("edit")}</Button>}
         {editing && <Button size="sm" variant="outline" disabled={pending} onClick={() => void cancelEditing()}>{t("cancelEdit")}</Button>}
         {!editing && document.data?.mime && <AttachmentChip href={host.fileUrl(`files/${file}`, true)} label={t("download")} />}
         {!editing && document.data?.truncated && document.data.mime?.startsWith("text/") && <a href={host.fileUrl(`files/${file}`)} target="_blank" rel="noopener">{t("openText")}</a>}
@@ -524,10 +549,11 @@ function Documents() {
       {zoom && <Dialog open title={zoom} onClose={()=>setZoom(undefined)}><ImagePreview file={{name:zoom,url:host.fileUrl('files/'+zoom)}}/></Dialog>}
       {!file ? <StatusBanner title={t("selectFile")} /> : <>
         {document.isPending && <StatusBanner title={t("loadingFile")} />}
-        {document.isError && <Alert>{t("fileError")} <Button size="xs" onClick={() => void document.refetch()}>{t("retry")}</Button></Alert>}
-        {(write.isError || (trash.isError && trash.variables?.path===file)) && <Alert>{t("operationError")}</Alert>}
+        {(document.isError || (document.data && 'error' in document.data)) && <Alert>{t("fileError")} <Button size="xs" onClick={() => void document.refetch()}>{t("retry")}</Button></Alert>}
+        {readFailed && <Alert>{t("fileError")} <Button size="xs" disabled={pending} onClick={() => void editDocument(content!)}>{t("retry")}</Button></Alert>}
+        {(write.isError || (write.data && "error" in write.data && !conflict) || (trash.isError && trash.variables?.path===file)) && <Alert>{t("operationError")}</Alert>}
 
-        {document.data?.truncated && <StatusBanner tone="warning" title={t("partialFile")} />}
+        {!editing && document.data?.truncated && <StatusBanner tone="warning" title={t("partialFile")} />}
         {conflict && <Alert>{t("changedFile")}</Alert>}
         {editing ? <form className="ui-stack" aria-label={t('editor')} onSubmit={event => { event.preventDefault(); void save(); }}>
           <OpenWith key={file+'-edit'} name={name} mime={mime} text={draft} onChange={setDraft}>

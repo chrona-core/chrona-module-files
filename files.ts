@@ -81,9 +81,17 @@ class FilesRuntime {
     }
     items.push({ version, at, size, deleted: hash === null, hash });
     const removed = items.splice(0, Math.max(0, items.length - 20)), temporary = join(dir, "index.tmp");
-    await writeFile(temporary, JSON.stringify(items));
-    await rename(temporary, join(dir, "index.json"));
-    for (const item of removed) if (!item.deleted) await rm(join(dir, item.version), { force: true });
+    try {
+      await writeFile(temporary, JSON.stringify(items));
+      await rename(temporary, join(dir, "index.json"));
+    } catch (error) {
+      if (hash !== null) await rm(snapshot, { force: true });
+      throw error;
+    }
+    // The new index is committed. A cleanup failure must not roll back the document.
+    for (const item of removed) if (!item.deleted) await rm(join(dir, item.version), { force: true }).catch(error => {
+      console.error(JSON.stringify({ component: 'files', event: 'snapshot_cleanup_failed', error: String(error) }));
+    });
   }
   private async tree(path: string): Promise<string[]> {
     const full = await this.target(path), info = await lstat(full);
@@ -94,13 +102,28 @@ class FilesRuntime {
   }
   private async put(path: string, value: Uint8Array, at: string) {
     await this.record(path, at);
-    const handle = await open(await this.target(path, true), constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o644);
+    const target = await this.target(path, true);
+    const info = await lstat(target).catch(error => { if (!missing(error)) throw error; });
+    const stage = join(dirname(target), '.chrona-save-' + randomUUID());
+    const backup = stage + '.previous';
     try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.nlink !== 1) throw new Error("Not a safe file");
-      await handle.truncate(0); await handle.writeFile(value);
-    } finally { await handle.close(); }
-    await this.record(path, at);
+      await writeFile(stage, value, { flag: 'wx', mode: info ? info.mode & 0o777 : 0o644 });
+      if (info) await copyFile(target, backup, constants.COPYFILE_EXCL);
+      await rename(stage, target);
+    } catch (error) {
+      await rm(stage, { force: true });
+      if (info) await rm(backup, { force: true });
+      throw error;
+    }
+    try { await this.record(path, at); }
+    catch (error) {
+      if (info) await rename(backup, target);
+      else await rm(target);
+      throw error;
+    }
+    if (info) await rm(backup, { force: true }).catch(error => {
+      console.error(JSON.stringify({ component: 'files', event: 'backup_cleanup_failed', error: String(error) }));
+    });
     return { ok: true };
   }
   private async copy(from: string, to: string, at: string) {
@@ -132,7 +155,9 @@ class FilesRuntime {
     // path and parent let a page browse without joining paths itself.
     const dir = this.relative(args.dir ?? "", true), entries: { name: string; kind: string; path: string }[] = [];
     let truncated = false;
-    for (const name of (await readdir(await this.target(dir))).sort()) {
+    const filter = String(args.filter ?? '').trim().toLowerCase();
+    const names = await readdir(await this.target(dir));
+    for (const name of (filter ? names.filter(name => name.toLowerCase().includes(filter)) : names).sort()) {
       // Never expose .git or follow links, including links to other content areas.
       if (name === ".git" || name.includes("\\") || (dir ? dir.length + 1 : 0) + name.length > 2000) continue;
       const info = await lstat(join(this.root, dir, name));
@@ -154,7 +179,7 @@ class FilesRuntime {
       const { bytesRead } = await handle.read(sample, 0, sample.length, 0), bytes = sample.subarray(0, bytesRead);
       truncated = bytesRead < size;
       if (bytes.some(byte => byte < 9 || (byte > 13 && byte < 32))) return metadata;
-      try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated }); }
+      try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes, { stream: truncated }); }
       catch (error) { if (error instanceof TypeError) return metadata; throw error; }
     } finally { await handle.close(); }
     const result = { ...metadata, content: text, truncated };
@@ -168,8 +193,11 @@ class FilesRuntime {
   private async write(path: string, args: ToolArgs, at: string) {
     if (typeof args.content !== "string") throw new Error("content must be a string");
     if (args.expectedContent !== undefined) {
-      const original = await this.read(path);
-      if (!('content' in original) || !('truncated' in original) || original.truncated || original.content !== args.expectedContent) throw new Error('Document changed');
+      const { handle, size } = await this.openFile(path);
+      try {
+        if (typeof args.expectedContent !== 'string' || size !== Buffer.byteLength(args.expectedContent) ||
+            !(await handle.readFile()).equals(Buffer.from(args.expectedContent))) throw new Error('Document changed');
+      } finally { await handle.close(); }
     }
     return this.put(path, Buffer.from(args.content), at);
   }
