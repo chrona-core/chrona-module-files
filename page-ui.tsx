@@ -7,8 +7,9 @@ import {
 import { WorkspaceExplorer } from './workspace-tree';
 import type { WorkspaceInput } from '@chrona/web-ui';
 import { Editor } from './editor';
-import { OpenWith } from './open-with';
-import PreviewPage, { ImagePreview, Pdf, StructuredText } from './preview';
+import { HandlerDirectory, OpenWith } from './open-with';
+import { DocumentReader, officeFile, PdfName } from './pdf';
+import PreviewPage, { ImagePreview, StructuredText } from './preview';
 import { RefreshCw, X } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: string };
@@ -115,7 +116,7 @@ export default defineChronaPage(function FilesPage() {
   const {id, props} = useModuleHost();
   if (id === 'workspace') {
     const input = props.input as WorkspaceInput;
-    return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage navigateFile={input.navigateFile} scope={input.scope} source={input.file}/>;
+    return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage initialDraft={input.draft} changeDraft={input.changeDraft} saveText={input.saveText} quote={input.quote} navigateFile={input.navigateFile} scope={input.scope} source={input.file}/>;
   }
   return id === 'preview' ? <PreviewPage/> : id === 'sidebar' ? <DirectoryPanel /> : <Library/>;
 });
@@ -246,7 +247,7 @@ function Project({providerId,path,run}:{providerId:string;path:string;run?:unkno
       <Button size="sm" variant="ghost" title={relative} aria-pressed={active===relative} onClick={()=>select(relative)}><FileTypeIcon name={relative}/>{relative.split('/').at(-1)}</Button>
       <Button size="icon-sm" variant="ghost" aria-label={(zh?'关闭 ':'Close ')+relative} onClick={()=>{const next=opened.filter(item=>item!==relative);setOpened(next);if(active===relative)select(next.at(-1)??'');}}><X/></Button>
     </div>)}</div>}
-    <ScrollArea label={path}><PreviewPage key={active} scope={scope} source={{providerId,path:absolute(active),run}}/></ScrollArea>
+    <PreviewPage key={active} project={path} scope={scope} source={{providerId,path:absolute(active),run}}/>
   </SplitWorkspace>;
 }
 
@@ -440,9 +441,19 @@ function Documents() {
     } });
   };
 
+  const reader = !editing && !!document.data && (mime === 'application/pdf' || /\.pdf$/i.test(name) || officeFile.test(name));
+  const actions = !editing && document.data && <RowActionMenu
+          label={t("fileActions", { name })}
+          items={[{label:titles.copy,disabled:pending,onClick:()=>{act('copy');setTarget(file);}},
+            ...(file.startsWith('.trash/') ? [{label:zh?'还原到原位置':'Restore original location',disabled:pending,onClick:()=>{act('move');setTarget(file.split('/').slice(2).join('/'));}}] : []),
+            {label:zh?'移动或重命名':'Move or rename', disabled: pending, onClick:()=>{act('move');setTarget(file);}},
+            {label:zh?'历史版本':'History',disabled:pending,onClick:()=>act('history')},
+            { label: t("trash"), danger: true, disabled: pending, onClick: () => void moveToTrash() }]}
+        />;
   return <SplitWorkspace sidebarLabel={directory} mainLabel={t("content")} mobileSidebarOpen={mobileSidebarOpen}
     onMobileSidebarOpenChange={setMobileSidebarOpen}
     breadcrumb={dir || t("root")} sidebar={<Stack className="files-directory">
+      <HandlerDirectory />
       <Sources disabled={pending || editing} current={file && document.data && !file.startsWith('.trash/') ? {path:file} : undefined}/>
       {dir && <nav aria-label={t("directoryPath")} className="row">
         <Button size="xs" variant="ghost" disabled={pending} onClick={() => open("", true)}>{t("root")}</Button>
@@ -526,6 +537,16 @@ function Documents() {
       return <div key={path}><Button size="sm" variant="ghost" disabled={pending} title={path} aria-pressed={file===path} onClick={()=>selectTab(path)} onAuxClick={e=>{if(e.button===1)void closeTab(path);}}><FileTypeIcon name={path}/>{edit && edit.draft!==edit.baseline?'● ':''}{path.split('/').at(-1)}</Button>
         <Button size="icon-sm" variant="ghost" disabled={pending} aria-label={(zh?'关闭 ':'Close ')+path} onClick={()=>void closeTab(path)}><X/></Button></div>;
     })}</div>}
+    {reader ? <section className="preview-page pdf-page" data-workspace="true">
+      <div className="preview-actions">
+        <span className="preview-path" title={file}><PdfName path={file} name={name}/></span>
+        {actions}<a href={host.fileUrl('files/'+file,true)} download={name}>{t('download')}</a>
+      </div>
+      {trash.isError && trash.variables?.path===file && <Alert>{t('operationError')}</Alert>}
+      <OpenWith key={file} name={name} mime={mime} url={url}>
+        <DocumentReader key={file} name={name} url={url}/>
+      </OpenWith>
+    </section> : <>
     {file && <WorkspaceHeader title={name} subtitle={dir ? file : undefined}>
       <Stack row>
         {content !== undefined && markdown && !editing && <Button size="sm" variant="outline" onClick={toggleView}>
@@ -535,14 +556,7 @@ function Documents() {
         {editing && <Button size="sm" variant="outline" disabled={pending} onClick={() => void cancelEditing()}>{t("cancelEdit")}</Button>}
         {!editing && document.data?.mime && <AttachmentChip href={host.fileUrl(`files/${file}`, true)} label={t("download")} />}
         {!editing && document.data?.truncated && document.data.mime?.startsWith("text/") && <a href={host.fileUrl(`files/${file}`)} target="_blank" rel="noopener">{t("openText")}</a>}
-        {!editing && document.data && <RowActionMenu
-          label={t("fileActions", { name })}
-          items={[{label:titles.copy,disabled:pending,onClick:()=>{act('copy');setTarget(file);}},
-            ...(file.startsWith('.trash/') ? [{label:zh?'还原到原位置':'Restore original location',disabled:pending,onClick:()=>{act('move');setTarget(file.split('/').slice(2).join('/'));}}] : []),
-            {label:zh?'移动或重命名':'Move or rename', disabled: pending, onClick:()=>{act('move');setTarget(file);}},
-            {label:zh?'历史版本':'History',disabled:pending,onClick:()=>act('history')},
-            { label: t("trash"), danger: true, disabled: pending, onClick: () => void moveToTrash() }]}
-        />}
+        {actions}
       </Stack>
     </WorkspaceHeader>}
     <ScrollArea label={t("fileContent")}><PageShell width="full"><Stack className="files-content">
@@ -570,10 +584,11 @@ function Documents() {
           />
         </form> : document.data && <OpenWith key={file} name={name} mime={mime} url={url} text={content}>
           {image ? <ImagePreview key={file} file={{name,url}}/> : mime.startsWith('audio/') ? <audio controls src={url}/> : mime.startsWith('video/') ? <video controls src={url}/> :
-           mime === 'application/pdf' ? <Pdf key={file} url={url} name={name}/> : content !== undefined ?
+           content !== undefined ?
            (markdown && view === 'preview' ? <Markdown content={content} renderImage={renderImage}/> : <StructuredText name={name} text={content}><CodeBlock code={content}/></StructuredText>) : <StatusBanner tone="warning" title={t('noTextPreview')}/>}
         </OpenWith>}
       </>}
     </Stack></PageShell></ScrollArea>
+    </>}
   </SplitWorkspace>;
 }

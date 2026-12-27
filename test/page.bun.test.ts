@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { officeDocument } from './office.fixture';
 import { startBrowser, withPreviewPage } from './browser.fixture';
 import { endpoint, png, previewFixture, providerId } from './preview.fixture';
 
@@ -134,14 +135,95 @@ test('unsupported binary content is not fetched and its canonical path can still
     await open({ path: 'archive.bin', baseDir: fixture.directory });
     await page.getByText('此文件类型暂不支持预览。').waitFor();
     expect(fixture.inspections.map(call => call.args.action)).toEqual(['stat']);
-    await page.getByRole('button', { name: '复制路径' }).click();
+    const copy = async () => {
+      await page.getByRole('button', { name: '文件操作' }).click();
+      await page.getByRole('menuitem', { name: '复制路径' }).click();
+    };
+    await copy();
     await page.getByRole('status').getByText('已复制').waitFor();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(path);
     await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('clipboard denied by fixture'); }; });
-    await page.getByRole('button', { name: '复制路径' }).click();
+    await copy();
     await page.getByText('复制失败', { exact: true }).waitFor();
   });
 });
+
+for (const ext of ['docx','xlsx','pptx'] as const) test('[FILES-102] Office '+ext+' renders local binary content', async () => {
+  await withFiles(fixture => async (page,open) => {
+    const path = join(fixture.directory, 'Example.'+ext.toUpperCase());
+    await writeFile(path, await officeDocument(ext));
+    await open({scope:'workspace',path});
+    await page.locator('.ofv-office').getByText('Chrona '+ext,{exact:true}).first().waitFor();
+    expect(await page.locator('a[download]').count()).toBe(1);
+    await page.route('**/library.pdf',route=>route.fulfill({path,contentType:'application/octet-stream'}));
+    await open({library:true,path:basename(path)});
+    await page.locator('.ofv-office').getByText('Chrona '+ext,{exact:true}).first().waitFor();
+  });
+},15000);
+
+test('[FILES-102] inline PDF renders landscape pages locally with a single download and working controls', async () => {
+  await withFiles(fixture => async (page, open) => {
+    const path = join(fixture.directory, 'Slides.pdf');
+    await page.setContent('<style>@page{size:960px 540px;margin:0}body{margin:0}section{background:#362648;height:540px;color:white;break-after:page}</style>' +
+      Array.from({length:11}, (_,i)=>'<section>Slide '+(i+1)+'</section>').join(''));
+    await page.pdf({ path, preferCSSPageSize:true, printBackground:true });
+    await open({scope:'workspace',path});
+    const canvas = page.locator('.ofv-pdf-page-wrapper').first().locator('canvas');
+    await canvas.waitFor();
+    await page.waitForFunction(()=>{
+      const sheet=document.querySelector<HTMLCanvasElement>('.ofv-pdf-page-wrapper canvas');
+      return sheet && sheet.clientHeight<=sheet.closest('.ofv-pdf-pages')!.clientHeight && sheet.getContext('2d')?.getImageData(sheet.width/2,sheet.height/2,1,1).data[0]===54;
+    });
+    expect(await canvas.evaluate(el=>{
+      const area=el.closest('.ofv-pdf-pages')!;
+      return el.clientWidth>el.clientHeight && el.clientHeight<=area.clientHeight && area.getBoundingClientRect().bottom>=innerHeight-2;
+    })).toBe(true);
+    expect(await page.locator('iframe').count()).toBe(0);
+    const download=page.waitForEvent('download');
+    await page.getByRole('link',{name:'下载',exact:true}).click();
+    expect((await download).suggestedFilename()).toBe('Slides.pdf');
+    expect(await page.locator('a[download="Slides.pdf"]').count()).toBe(1);
+    expect(page.workers().some(worker => worker.url().startsWith(new URL(page.url()).origin+'/vendor-'))).toBe(true);
+    const input=page.getByRole('textbox',{name:'页码'});
+    const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
+    await click('下一页');
+    await page.locator('input[aria-label="页码"][value="2"]').waitFor();
+    await click('上一页');
+    await page.locator('input[aria-label="页码"][value="1"]').waitFor();
+    await input.fill('6'); await input.press('Enter');
+    await page.locator('[data-page-index="5"] canvas').waitFor();
+    await page.locator('input[aria-label="页码"][value="6"]').waitFor();
+    const toolbar=page.getByRole('toolbar',{name:'PDF 阅读工具'});
+    const sixth=page.locator('[data-page-index="5"]');
+    const width=await sixth.evaluate(el=>el.clientWidth);
+    await click('放大'); await toolbar.getByText('115%').waitFor();
+    expect(await sixth.evaluate(el=>el.clientWidth)).toBeGreaterThan(width);
+    await click('缩小'); await toolbar.getByText('100%').waitFor();
+    expect(await sixth.evaluate(el=>el.clientWidth)).toBe(width);
+    await click('顺时针旋转');
+    await page.waitForFunction(()=>{const el=document.querySelector('.ofv-pdf-page-wrapper')!;return el.clientWidth<el.clientHeight;});
+    await click('适应整页');
+    await page.waitForFunction(()=>{const el=document.querySelector('.ofv-pdf-page-wrapper')!;return el.clientWidth>el.clientHeight;});
+    await page.setViewportSize({width:390,height:844});
+    await page.route('**/library.pdf',route=>route.fulfill({path,contentType:'application/pdf'}));
+    await open({library:true,path:'Slides.pdf'});
+    await page.locator('[data-page-index="2"] canvas').waitFor();
+    expect(await page.locator('a[download="Slides.pdf"]').count()).toBe(1);
+    expect(await toolbar.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    expect(await page.getByRole('button',{name:'顺时针旋转'}).count()).toBe(0);
+    await input.fill('11'); await input.press('Enter');
+    await page.locator('[data-page-index="10"] canvas').waitFor();
+    expect(await input.inputValue()).toBe('11');
+    await page.locator('.ofv-pdf-pages').evaluate(el=>el.scrollTop=0);
+    await page.locator('input[aria-label="页码"][value="1"]').waitFor();
+    await page.route('**/library.pdf',route=>route.fulfill({body:'broken',contentType:'application/pdf'}),{times:1});
+    await open({library:true,path:'Slides.pdf'});
+    await page.getByText('无法预览 PDF',{exact:true}).waitFor();
+    expect(await page.locator('a[download]').count()).toBe(1);
+    await click('重试');
+    await canvas.waitFor();
+  });
+}, 20000);
 
 test('[VIEWER-005] image preview zooms with the wheel and releases its resources on close', async () => {
   await withFiles(fixture => async (page, open) => {
@@ -224,6 +306,81 @@ test('preview errors use the public code and fall back to HTTP status for an unr
     await page.getByRole('button', { name: '重试' }).click();
     await page.getByRole('alert').getByText('无法读取预览（HTTP 502）。').waitFor();
   }, input => input.action === 'stat' ? Response.json({ code: 'permission_denied' }, { status: 403 }) : undefined);
+});
+
+test('[FILES-106] inline editing keeps a draft across remount, quotes lines and saves the original revision', async () => {
+  await withFiles(fixture => async (page, open) => {
+    const path = join(fixture.directory, 'edit.ts');
+    await writeFile(path, 'const n = 1;');
+    await open({ path, scope: 'workspace' });
+    await page.getByRole('button', {name:'编辑', exact:true}).click();
+    const editor = page.locator('.preview-edit .cm-content');
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('one\ntwo');
+    await page.getByText('Close fixture preview').click();
+    await page.getByText('Open fixture preview').click();
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.getByText('引用选中内容').click();
+    expect(await page.locator('output').textContent()).toBe(path + ':1-2\n> one\n> two');
+    await editor.press('Control+s');
+    await editor.waitFor({state:'hidden'});
+    expect(JSON.parse((await page.locator('output').textContent())!)).toEqual({text:'one\ntwo', revision:fixture.inspections.find(call=>call.args.revision)!.args.revision});
+  });
+});
+
+test('[FILES-106] scoped reopens verify access before reusing text, invalidate changes and never cache a short read', async () => {
+  let mode = 'short';
+  const checking = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    await withFiles(fixture => async (page, open) => {
+      const path = join(fixture.directory, 'index.html');
+      await writeFile(path, 'original');
+      await open({ path, scope: 'workspace' });
+      await page.getByText('文件读取失败，请检查连接后重试。').waitFor();
+      mode = 'ready';
+      await page.getByRole('button', { name: '重试' }).click();
+      await page.getByText('original', { exact: true }).waitFor();
+      const reopen = async () => {
+        await page.getByText('Close fixture preview').click();
+        await page.getByText('Open fixture preview').click();
+      };
+      mode = 'checking';
+      await reopen();
+      await checking.promise;
+      expect(await page.getByText('original', { exact: true }).count()).toBe(0);
+      release.resolve();
+      await page.getByText('original', { exact: true }).waitFor();
+      expect(fixture.inspections.map(call => call.args.action)).toEqual(['stat', 'content', 'stat', 'content', 'stat']);
+      mode = 'ready';
+      await writeFile(path, 'changed file');
+      await reopen();
+      await page.getByText('changed file', { exact: true }).waitFor();
+      expect(fixture.inspections.slice(-2).map(call => call.args.action)).toEqual(['stat', 'content']);
+      mode = 'denied';
+      await reopen();
+      await page.getByRole('alert').waitFor();
+      expect(await page.getByText('changed file', { exact: true }).count()).toBe(0);
+    }, async input => {
+      if (mode === 'short' && input.action === 'content') return new Response('cut', { headers: { 'content-type': 'text/plain' } });
+      if (mode === 'checking') { checking.resolve(); await release.promise; }
+      if (mode === 'denied') return Response.json({ code: 'permission_denied' }, { status: 403 });
+    });
+  } finally { release.resolve(); }
+}, 10_000);
+
+test('[FILES-106] file revision and host binding conflicts give distinct retry instructions', async () => {
+  await withFiles(() => async (page, open) => {
+    await open({ path: 'index.html' });
+    await page.getByText('文件已变化，请重试以读取最新版本。').waitFor();
+    for (const [status, json] of [[409, { code: 'conflict', message: 'internal' }], [412, { code: 'conflict' }]] as const) {
+      await page.route(url => url.pathname === endpoint, route => route.fulfill({ status, json }));
+      await page.getByRole('button', { name: '重试' }).click();
+      await page.getByText('执行节点配置已变化，请刷新工作区并确认节点后重试。').waitFor();
+    }
+  }, () => Response.json({ code: 'conflict' }, { status: 409 }));
 });
 
 test('closing a preview aborts an in-flight text stream without showing an error', async () => {

@@ -16,9 +16,11 @@
 
 ## 统一 Files 0.2
 
-[FILES-101 至 105](../../chrona-design/files.md) 由 `page-ui.tsx`、`editor.tsx`、`open-with.tsx`、`preview.tsx` 实现。`test.ts` 核对四入口注册及内容冲突。VIEWER-001 由注册测试覆盖，VIEWER-002 至 010 由 `test/page.bun.test.ts` 和 `test/preview-model.bun.test.ts` 覆盖目录、权限、定位、图片缩放和取消。Web 的 `integration/files-unified.browser-test.ts` 验证编辑与关联，`chat-viewport.browser-test.ts` 验证正文图片。节点只读，文档库编辑限完整文本。关联存放在当前浏览器。
+[FILES-101 至 105](../../chrona-design/files.md) 由 `page-ui.tsx`、`editor.tsx`、`open-with.tsx`、`preview.tsx` 实现。`test.ts` 核对四入口注册及内容冲突。VIEWER-001 由注册测试覆盖，VIEWER-002 至 010 由 `test/page.bun.test.ts` 和 `test/preview-model.bun.test.ts` 覆盖目录、权限、定位、图片缩放和取消。Web 的 `integration/files-unified.browser-test.ts` 验证编辑与关联，`chat-viewport.browser-test.ts` 验证正文图片。节点编辑仅在宿主提供保存能力时开放，文档库编辑限完整文本。[FILES-103](../../chrona-design/files.md#files-103-扩展) 的关联配置、旧浏览器兼容与回退由 `open-with.tsx`、`test/open-with.bun.test.ts` 及 Web `integration/files-unified.browser-test.ts` 核对。
 
-[FILES-106] Web 只向 Files 工作区页面交付本栏目录与文件输入。打开文件、固定、切换分屏和关闭不弹出预览框，千行目录保持虚拟列表。见 Web 的 chat-viewport.browser-test.ts。
+[FILES-102] 在 Web 壳 CSP 下验证 PDF 与通用二进制类型的 DOCX、PPTX、XLSX 内容可读；Office 不依赖外部服务。文档库与内嵌预览共用 `pdf.tsx`。由 `test/page.bun.test.ts` 以真实横版 PDF 验证本地 worker、单一下载、连续阅读、跳页、缩放、旋转、窄栏布局及失败重试；文档库模拟宿主，内嵌入口走 Web 文件预览接口。缩放百分比相对于整页适配。未提供全文检索。
+
+[FILES-106] Web 只向 Files 工作区页面交付本栏目录与文件输入。打开文件、固定、切换分屏和关闭不弹出预览框，千行目录保持虚拟列表。具备保存能力的完整文本在原位编辑，切换标签保留原版本和修改，源码引用带行号。见 Web 的 chat-viewport.browser-test.ts。
 
 [FILES-107] 项目按节点匹配，Run 读取不放宽为节点读取；文档目录和复制排他创建，用户可另存草稿。项目导航、CSV 引号与筛选、目录创建见 Web 的 integration/files-unified.browser-test.ts；来源与覆盖保护见 file-preview.bun.test.ts 和 files.bun.test.ts。未声明写入的节点只读，Office 未验收。
 
@@ -65,11 +67,11 @@
 
 ### 4.2 布局与文案检查
 
-- [ ] 中英文按 locale 切换，使用共享 `SplitWorkspace`、`WorkspaceHeader`；未进行浏览器文案验收。
+- [ ] 中英文按 locale 切换，使用共享 `SplitWorkspace`、`WorkspaceHeader`；完整文案核对待补。
 - [ ] `1440×900` 主操作可见且控件对齐。
 - [ ] `1024×768` 主操作可见且控件对齐。
 - [ ] `390×844` 列表与正文可切换、主操作可达、无横向页面滚动。
-- 三个视口均缺实际浏览器检查证据，本次未运行或截图。
+- FILES-103：Web 的 `integration/files-unified.browser-test.ts` 已在三种视口、双主题和中英文下验证文件打开与 CSV 表格，无页面横向溢出；不代表其余工作区项目均已验收。
 
 ## 5. 变更记录（仅记录行为级变更）
 

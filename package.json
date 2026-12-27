@@ -2,6 +2,7 @@
   "name": "chrona-files",
   "private": true,
   "devDependencies": {
+    "jszip": "3.10.2",
     "@types/bun": "1.3.14",
     "@types/react": "19.2.2",
     "fast-check": "3.23.2",
@@ -11,13 +12,19 @@
     "typescript": "5.9.3",
     "zod": "4.6.7"
   },
+  "patchedDependencies": {
+    "emf-converter@3.5.1": "patches/emf-converter-3.5.1.patch",
+    "pdfjs-dist@4.10.38": "patches/pdfjs-dist-4.10.38.patch"
+  },
   "chronaPageSharedChunks": true,
   "chronaPageVendorStyles": ["@open-file-viewer/core/style.css"],
   "chronaPageVendorJavascript": {
     "@headless-tree/core": ["asyncDataLoaderFeature", "hotkeysCoreFeature"],
     "@headless-tree/react": ["useTree"],
     "@tanstack/react-virtual": ["useVirtualizer"],
-    "@open-file-viewer/core/lite": ["createViewer", "imagePlugin"],
+    "@open-file-viewer/core": ["officePlugin"],
+    "@open-file-viewer/core/lite": ["createViewer", "imagePlugin", "pdfPlugin"],
+    "pdfjs-dist/build/pdf.worker.min.mjs": ["WorkerMessageHandler"],
     "codemirror": ["basicSetup", "EditorView"],
     "@codemirror/lang-markdown": ["markdown"],
     "@codemirror/lang-javascript": ["javascript"],

@@ -1,0 +1,92 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -5041,15 +5041,8 @@
+     nodeCanvasModule = null;
+     return nodeCanvasModule;
+   }
+-  try {
+-    nodeCanvasModule = await import(
+-      /* webpackIgnore: true */
+-      /* @vite-ignore */
+-      '@napi-rs/canvas'
+-    );
+-  } catch {
+-    nodeCanvasModule = null;
+-  }
++  // Chrona browser builds use OffscreenCanvas or document, never native Node bindings.
++  nodeCanvasModule = null;
+   return nodeCanvasModule;
+ }
+ function usingSoftwareCanvas() {
+@@ -27913,67 +27906,5 @@
+ // src/load-system-fonts.ts
+-var FONT_FILE = /\.(ttf|ttc|fon|fnt)$/i;
+-async function loadSystemFonts(options = {}) {
+-  if (typeof process === "undefined" || !process.versions?.node) {
+-    return [];
+-  }
+-  let fs;
+-  let path;
+-  let os;
+-  try {
+-    fs = await import(
+-      /* webpackIgnore: true */
+-      /* @vite-ignore */
+-      'fs/promises'
+-    );
+-    path = await import(
+-      /* webpackIgnore: true */
+-      /* @vite-ignore */
+-      'path'
+-    );
+-    os = await import(
+-      /* webpackIgnore: true */
+-      /* @vite-ignore */
+-      'os'
+-    );
+-  } catch {
+-    return [];
+-  }
+-  const dirs = options.dirs ?? defaultFontDirs(path, os);
+-  const maxDepth = options.maxDepth ?? 4;
+-  const files = [];
+-  const seen = /* @__PURE__ */ new Set();
+-  const walk2 = async (dir, depth) => {
+-    let entries;
+-    try {
+-      entries = await fs.readdir(dir, { withFileTypes: true });
+-    } catch {
+-      return;
+-    }
+-    for (const e of entries) {
+-      const full = path.join(dir, e.name);
+-      if (e.isDirectory()) {
+-        if (depth < maxDepth) {
+-          await walk2(full, depth + 1);
+-        }
+-      } else if (FONT_FILE.test(e.name)) {
+-        const key = full.toLowerCase();
+-        if (!seen.has(key) && (!options.filter || options.filter(full, e.name.toLowerCase()))) {
+-          seen.add(key);
+-          files.push(full);
+-        }
+-      }
+-    }
+-  };
+-  for (const d of dirs) {
+-    await walk2(d, 0);
+-  }
+-  const out = [];
+-  for (const f of files) {
+-    try {
+-      out.push(new Uint8Array(await fs.readFile(f)));
+-    } catch {
+-    }
+-  }
+-  return out;
+-}
++async function loadSystemFonts() {
++  return [];
++}
+ function defaultFontDirs(path, os) {

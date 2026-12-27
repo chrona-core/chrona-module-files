@@ -12,9 +12,16 @@ const languages = {
   javascript: async () => (await import('@codemirror/lang-javascript')).javascript({jsx:true}),
   typescript: async () => (await import('@codemirror/lang-javascript')).javascript({typescript:true, jsx:true}),
 };
-const extensions: Record<string, string> = {md:'markdown',markdown:'markdown',mdx:'markdown',jsx:'javascript',js:'javascript',ts:'typescript',tsx:'typescript',json:'json'};
+export const extensions: Record<string, string> = {md:'markdown',markdown:'markdown',mdx:'markdown',jsx:'javascript',js:'javascript',ts:'typescript',tsx:'typescript',json:'json'};
 
-export function ReadOnlySource({name, text, children, top}: { name:string; text:string; children:React.ReactNode; top:number }) {
+type SelectionHandler = (text:string, from:number, to:number) => void;
+function reportSelection(state:import('@codemirror/state').EditorState, selected?:SelectionHandler) {
+  if (!selected) return;
+  const {from,to} = state.selection.main;
+  selected(state.sliceDoc(from,to), state.doc.lineAt(from).number, state.doc.lineAt(Math.max(from,to-1)).number);
+}
+
+export function ReadOnlySource({name, text, children, top, cursor, selected}: { selected?:SelectionHandler; cursor?(position:string):void; name:string; text:string; children:React.ReactNode; top:number }) {
   const parent = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const language = extensions[name.toLowerCase().split('.').pop()!];
@@ -29,6 +36,13 @@ export function ReadOnlySource({name, text, children, top}: { name:string; text:
       if (disposed || !parent.current) return;
       view = new EditorView({ parent:parent.current, doc:text, extensions:[basicSetup, syntax, colors,
         EditorState.readOnly.of(true), EditorView.editable.of(false),
+        EditorView.updateListener.of(({selectionSet,state}) => {
+          if (!selectionSet) return;
+          reportSelection(state, selected);
+          if (!cursor) return;
+          const offset = state.selection.main.head, line = state.doc.lineAt(offset);
+          cursor(line.number + ':' + (offset - line.from + 1));
+        }),
         EditorView.contentAttributes.of({ 'aria-label':name, 'aria-readonly':'true', tabindex:'0' }),
       ] });
       setReady(true);
@@ -37,16 +51,19 @@ export function ReadOnlySource({name, text, children, top}: { name:string; text:
     }
     void load().catch(() => { if (!disposed) setReady(false); });
     return () => { disposed = true; view?.destroy(); };
-  }, [language,name,text]);
+  }, [language,name,text,cursor]);
   return <><div ref={parent} className="preview-source" hidden={!ready}/>{!ready && children}</>;
 }
 
-export function Editor({ name, label, value, baseline, change, pending, renderImage }: {
+export function Editor({ name, label, value, baseline, change, pending, renderImage, selected }: {
+  selected?:SelectionHandler;
   name: string; label: string; value: string; baseline: string; change(text:string):void; pending:boolean;
   renderImage(path:string, alt:string):React.ReactNode;
 }) {
   const zh = useLocale() === 'zh-CN';
   const parent = useRef<HTMLDivElement>(null);
+  const onChange = useRef(change);
+  onChange.current = change;
   const latest = useRef(value);
   latest.current = value;
   const suffix = name.toLowerCase().split('.').pop()!;
@@ -68,14 +85,26 @@ export function Editor({ name, label, value, baseline, change, pending, renderIm
         EditorView.contentAttributes.of({'aria-label':label}), EditorView.lineWrapping,
         merge ? merge.unifiedMergeView({original:baseline, mergeControls:false}) : [],
         EditorView.updateListener.of(update => {
-          if (update.docChanged) change(update.state.doc.sliceString(0, undefined, baseline.includes('\r\n') ? '\r\n' : '\n'));
+          if (update.selectionSet || update.docChanged) reportSelection(update.state, selected);
+          if (update.docChanged) onChange.current(update.state.doc.sliceString(0, undefined, baseline.includes('\r\n') ? '\r\n' : '\n'));
         }),
       ]});
     }
     void start().catch(() => { if (!disposed) setFailed(true); });
     return () => { disposed = true; view?.destroy(); };
-  }, [language, diff, label, baseline, change]);
+  }, [language, diff, label, baseline]);
   if (failed) return <Textarea label={label} value={value} readOnly={pending} rows={16} onChange={e=>change(e.target.value)}/>;
+  const buffer = <div inert={pending} ref={parent}/>;
+  if (selected) return <>
+    <div className="files-edit" hidden={split}>{buffer}</div>
+    {split && <div className="preview-document"><Markdown content={value} renderImage={renderImage}/></div>}
+    <footer className="preview-status">
+      <span>{value!==baseline ? (zh?'未保存':'Unsaved') : (zh?'未修改':'Unchanged')}</span>
+      {language === 'markdown' && <Button type="button" size="xs" variant="ghost" onClick={()=>setSplit(!split)}>{split ? (zh?'源码':'Source') : (zh?'文档预览':'Preview')}</Button>}
+      {!split && <Button type="button" size="xs" variant="ghost" aria-pressed={diff} onClick={()=>setDiff(!diff)}>{zh?'对比修改':'Diff'}</Button>}
+      <span>{language}</span><span>UTF-8</span>
+    </footer>
+  </>;
   return <Stack>
     <Stack row>
       <Select label={zh?'语言':'Language'} value={language} options={['text', ...Object.keys(languages)].map(value=>({value,label:value}))}
@@ -83,6 +112,6 @@ export function Editor({ name, label, value, baseline, change, pending, renderIm
       <Button type="button" variant="outline" aria-pressed={diff} onClick={()=>setDiff(!diff)}>{zh?'对比修改':'Diff'}</Button>
       {language === 'markdown' && <Button type="button" variant="outline" aria-pressed={split} onClick={()=>setSplit(!split)}>{zh?'分屏预览':'Split preview'}</Button>}
     </Stack>
-    <div className="files-edit"><div inert={pending} ref={parent}/>{split && language === 'markdown' && <Markdown content={value} renderImage={renderImage}/>}</div>
+    <div className="files-edit">{buffer}{split && language === 'markdown' && <Markdown content={value} renderImage={renderImage}/>}</div>
   </Stack>;
 }

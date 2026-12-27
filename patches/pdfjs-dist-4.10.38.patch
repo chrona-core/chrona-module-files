@@ -1,0 +1,24 @@
+diff --git a/build/pdf.mjs b/build/pdf.mjs
+--- a/build/pdf.mjs
++++ b/build/pdf.mjs
+@@ -12427,7 +12427,6 @@
+       if (this.#mainThreadWorkerMessageHandler) {
+         return this.#mainThreadWorkerMessageHandler;
+       }
+-      const worker = await import(/*webpackIgnore: true*/this.workerSrc);
+-      return worker.WorkerMessageHandler;
++      throw new Error("Chrona requires a local PDF worker");
+     };
+     return shadow(this, "_setupFakeWorkerGlobal", loader());
+diff --git a/legacy/build/pdf.mjs b/legacy/build/pdf.mjs
+--- a/legacy/build/pdf.mjs
++++ b/legacy/build/pdf.mjs
+@@ -17508,7 +17508,6 @@
+       if (this.#mainThreadWorkerMessageHandler) {
+         return this.#mainThreadWorkerMessageHandler;
+       }
+-      const worker = await import(/*webpackIgnore: true*/this.workerSrc);
+-      return worker.WorkerMessageHandler;
++      throw new Error("Chrona requires a local PDF worker");
+     };
+     return shadow(this, "_setupFakeWorkerGlobal", loader());

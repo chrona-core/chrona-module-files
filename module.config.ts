@@ -1,6 +1,9 @@
 import { defineModule } from "chrona";
 import { z } from "zod";
 
+const references = z.array(z.string().regex(/^[a-z][a-z0-9-]{0,40}\/[a-z][a-z0-9-]{0,40}$/)).max(100);
+const associations = z.array(z.string().regex(/^\.[a-z0-9_+-]{1,64}=(builtin|[a-z][a-z0-9-]{0,40}\/[a-z][a-z0-9-]{0,40})$/)).max(256);
+
 const metadata = {
   schema: 1,
   title: "Files",
@@ -14,16 +17,33 @@ const metadata = {
 
 export default defineModule({
   name: "files",
+  skills: [
+    { name: "chrona-files", description: "浏览文档、编辑与历史恢复", entry: "skills/chrona-files/SKILL.md" },
+  ],
   version: "0.2.0",
   description: "Browse, read, write and organize documents; inspect and restore file history.",
 
   provides: { documents: "1.0.0" },
 
-  dependencies: { "web.pages": { version: "^1.1.0" } },
+  dependencies: { "web.pages": { version: "^1.3.0" } },
 
   data: {
     schema: 1,
     storage: { documents: { kind: "tree", area: "content" }, versions: { kind: "tree", area: "data" } },
+  },
+
+  settings: {
+    openWith: {
+      title: "打开方式 / Open with",
+      description: "每行一项，排序和停用使用 app/page，关联使用 .csv=app/page 或 .csv=builtin。One entry per line.",
+      apply: "reload",
+      schema: z.strictObject({
+        order: references.describe("优先顺序 / Order").optional(),
+        disabled: references.describe("停用 / Disabled").optional(),
+        preview: associations.describe("预览 / Preview").optional(),
+        edit: associations.describe("编辑 / Edit").optional(),
+      }).meta({ "x-chrona-disjoint-lists": ["order", "disabled"] }).default({}),
+    },
   },
 
   tools: {
