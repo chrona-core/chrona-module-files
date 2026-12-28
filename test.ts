@@ -68,9 +68,8 @@ try {
   failRegistration = false;
   assert.equal((await activate()).error, undefined);
   const registrations = module.calls.filter((call: { params: { target?: string } }) => targetName(call.params.target) === "web.page-set");
-  assert.deepEqual(registrations.map(call => call.params.args.id), ["main", "sidebar", "preview", "workspace", "main", "sidebar", "preview", "workspace", "main", "main", "sidebar", "preview", "workspace"]);
-  assert.equal(registrations[2]!.params.args.match.slot, 'chat.file-preview');
-  assert.equal(registrations[3]!.params.args.match.slot, 'files.workspace', '[FILES-106] embedded workspace');
+  assert.deepEqual(registrations.map(call => call.params.args.id), ["main", "sidebar", "workspace", "main", "sidebar", "workspace", "main", "main", "sidebar", "workspace"]);
+  assert.equal(registrations[2]!.params.args.match.slot, 'files.workspace', '[FILES-106] embedded workspace');
   assert.deepEqual(registrations[1]!.params.args.tools, ["list"]);
   assert.equal(registrations[1]!.params.args.transfer, undefined);
 } finally { await module.stop(); }

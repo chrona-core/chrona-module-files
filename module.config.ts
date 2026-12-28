@@ -272,13 +272,6 @@ export default defineModule({
         transfer: { tool: "file-transfer" },
       },
       sidebar: { surface: "inline", match: { slot: "workspace.sidebar" }, tools: ["list"] },
-      preview: {
-        title: "File preview",
-        localizations: { "zh-CN": { title: "文件预览" } },
-        surface: "modal",
-        match: { slot: "chat.file-preview" },
-        tools: [],
-      },
       workspace: { surface: "inline", match: { slot: "files.workspace" }, tools: [] },
     },
   },

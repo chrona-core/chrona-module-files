@@ -30,8 +30,8 @@ test('valid preview selections round-trip through Web, local metadata and revisi
       const response = await fixture.handle(post(selection));
       expect(response.status).toBe(200);
       const metadata = await response.json();
-      expect(fixture.inspections.at(-1)).toEqual({ providerId, query: 'preview', version: 1,
-        args: { action: 'stat', path: selection.path, ...(relative ? { baseDir: fixture.directory } : {}) } });
+      expect(fixture.inspections.at(-1)).toEqual({ providerId, query: 'preview', version: 2,
+        args: { token: expect.stringMatching(/^[a-f0-9]{64}$/), action: 'stat', path: selection.path, ...(relative ? { baseDir: fixture.directory } : {}) } });
       if (entry.kind === 'directory') {
         expect(metadata).toEqual({ kind: 'directory', path, name: filename });
         const listing = await fixture.handle(post({ providerId, action: 'list', path: metadata.path }));
@@ -45,8 +45,8 @@ test('valid preview selections round-trip through Web, local metadata and revisi
       if(entry.kind==='binary')expect(content.headers.get('content-disposition')).toBe('attachment');
       expect(content.status).toBe(200);
       expect(Buffer.from(await content.arrayBuffer())).toEqual(entry.bytes);
-      expect(fixture.inspections.at(-1)).toEqual({ providerId, query: 'preview', version: 1,
-        args: { action: 'content', path, revision: metadata.revision } });
+      expect(fixture.inspections.at(-1)).toEqual({ providerId, query: 'preview', version: 2,
+        args: { token: expect.stringMatching(/^[a-f0-9]{64}$/), action: 'content', path, revision: metadata.revision } });
     }), { numRuns: 40 });
   } finally {
     await fixture.close();
@@ -98,8 +98,8 @@ test('content links are bound to the browser identity, execution node and file r
     const conflict = await fixture.handle(get(preview.url, owner));
     expect(conflict.status).toBe(409);
     expect(await conflict.json()).toEqual({ code: 'conflict' });
-    expect(fixture.inspections.slice(1)).toEqual([1, 2].map(() => ({ providerId, query: 'preview', version: 1,
-      args: { action: 'content', path, revision: preview.revision } })));
+    expect(fixture.inspections.slice(1)).toEqual([1, 2].map(() => ({ providerId, query: 'preview', version: 2,
+      args: { token: expect.stringMatching(/^[a-f0-9]{64}$/), action: 'content', path, revision: preview.revision } })));
   } finally {
     await fixture.close();
   }

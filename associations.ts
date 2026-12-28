@@ -8,13 +8,13 @@ export function directory(handlers: FileHandler[], catalog: FileOpening['catalog
   return catalog.map(entry => ({ ...entry, handler: pages.get(entry.ref) }));
 }
 
-export function association(preferences: FilePreferences, mode: Mode, ext: string, legacy: string) {
+export function association(preferences: FilePreferences, mode: Mode, ext: string) {
   const prefix = `${ext}=`;
   const entries = preferences[mode] ?? [];
   const matches = entries.filter(item => item.startsWith(prefix));
   const configured = matches.length > 1 ? 'builtin' : matches[0]?.slice(prefix.length);
   return {
-    saved: configured ?? legacy,
+    saved: configured ?? 'builtin',
     configured,
     conflict: matches.length > 1,
     change: (target: string) => ({ [mode]: [...entries.filter(item => !item.startsWith(prefix)), prefix + target] }),

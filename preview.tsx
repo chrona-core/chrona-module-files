@@ -2,7 +2,7 @@ import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { Editor, extensions, ReadOnlySource } from './editor';
 import { Copy, Download } from 'lucide-react';
 import { OpenWith } from './open-with';
-import { Alert, Button, ScrollArea, type WorkspaceInput, RowActionMenu, Table, FilterablePicker, Input, Markdown, StatusBanner, useLocale, useModuleHost } from '@chrona/web-ui';
+import { Alert, Button, ScrollArea, type WorkspaceInput, RowActionMenu, Table, FilterablePicker, Input, Markdown, StatusBanner, useLocale } from '@chrona/web-ui';
 import { DocumentReader, officeFile, PdfName } from './pdf';
 
 function records(text: string, separator: string) {
@@ -156,10 +156,9 @@ function RelatedImage({path, alt, open,props}: {path:string; alt:string; open(pa
 const recent = new Map<string, { tab?: object; file: FileEntry; text: string; top: number; source: boolean }>();
 type WorkspaceFile = Extract<WorkspaceInput, {view:'file'}>;
 export default function PreviewPage({project, source, scope, navigateFile, saveText, quote, initialDraft, changeDraft}: {
-  project?: string; initialDraft?: WorkspaceFile['draft']; changeDraft?: WorkspaceFile['changeDraft']; source?:Record<string,unknown>;
+  project?: string; initialDraft?: WorkspaceFile['draft']; changeDraft?: WorkspaceFile['changeDraft']; source:Record<string,unknown>;
 } & Pick<WorkspaceFile, 'saveText'|'quote'|'navigateFile'|'scope'>) {
-  const host = useModuleHost();
-  const props = source ?? host.props;
+  const props = source;
   const zh = useLocale() === 'zh-CN';
   const [stack, setStack] = useState<Selection[]>([{ path: String(props.path ?? ''), baseDir: typeof props.baseDir === 'string' ? props.baseDir : undefined,
     startLine: typeof props.startLine === 'number' ? props.startLine : undefined, endLine: typeof props.endLine === 'number' ? props.endLine : undefined }]);
@@ -185,11 +184,11 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
       return response.json();
     }
     async function load() {
-      const prior = scope && source && stack.length === 1 && !attempt ? recent.get(key) : undefined;
+      const prior = scope && stack.length === 1 && !attempt ? recent.get(key) : undefined;
       const opened = prior?.tab === source ? prior : undefined;
       setError(''); setBusy(true); setCopied(''); setSearch(selection.search ?? '');
       setResult(opened && { key, entry: opened.file, signal: controller.signal });
-      setText(opened?.text ?? ''); setShowSource(!!source && !!selection.startLine || !!opened?.source);
+      setText(opened?.text ?? ''); setShowSource(!!selection.startLine || !!opened?.source);
       if (!props.providerId) throw new Error(zh?'这条消息没有可确认的执行节点。':'No host associated with this message.');
       const entry = await query<FileEntry | Directory>('stat', selection.path, selection.baseDir);
       if (controller.signal.aborted) return;
@@ -328,7 +327,7 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
     const number = index + 1;
     return <span key={number} ref={number === currentLine ? marked : undefined} className={currentLine && number >= currentLine && number <= (find ? currentLine : selection.endLine ?? currentLine) ? 'preview-line marked' : 'preview-line'}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></span>;
   })}</pre>;
-  const breadcrumb = source && navigateFile ? path.split(/[/\\]/).filter(Boolean).slice(-3).join('  ›  ') : path;
+  const breadcrumb = navigateFile ? path.split(/[/\\]/).filter(Boolean).slice(-3).join('  ›  ') : path;
   const quoteButton = quote && excerpt && <Button size="sm" variant="outline" onMouseDown={e=>e.preventDefault()} onClick={()=>quote(path + excerpt)}>{zh?'引用选中内容':'Quote selection'}</Button>;
   function updateDraft(value: string) {
     if (!edit || saving) return;
@@ -354,7 +353,7 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
     </OpenWith>
   </section>;
   const reader = media === 'pdf' || media === 'office';
-  const preview = <section className={reader?'preview-page pdf-page':'preview-page'} data-workspace={!!source || reader} ref={page}>
+  const preview = <section className={reader?'preview-page pdf-page':'preview-page'} data-workspace="true" ref={page}>
     <div className="preview-actions">
       {stack.length > 1 && <Button size="sm" variant="outline" onClick={() => setStack(previous => previous.slice(0, -1))}>{zh?'返回':'Back'}</Button>}
       <span className="preview-path" title={path} aria-label={path}>{reader && file ? <PdfName path={path} name={file.name}/> : breadcrumb}</span>
@@ -377,11 +376,6 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
           const link=document.createElement('a');link.href=next.url;link.download=file.name;link.click();
         }catch{if(!signal.aborted)setError(zh?'文件已变化或不可用，请重新加载。':'File changed or unavailable. Reload the preview.');}
       }}><Download className="preview-compact" size={16}/><span className="preview-label">{zh?'下载':'Download'}</span></a>}
-      {!source && !!props.baseDir && !!props.providerId && <Button variant="outline" size="sm" onClick={()=>{
-        const query = new URLSearchParams({provider:String(props.providerId),folder:String(props.baseDir)});
-        if (props.run) query.set('run',JSON.stringify(props.run));
-        host.closeModal?.();host.navigate('/p/files/main?'+query);
-      }}>{zh?'项目目录':'Project folder'}</Button>}
       <span role="status">{copied}</span>
     </div>
     {file?.kind === 'text' && !media && !rendered && !(html && isHtml) && !/\.(?:json|csv|tsv)$/i.test(file.name) && <div className="preview-actions">

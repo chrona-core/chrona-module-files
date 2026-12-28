@@ -5,11 +5,11 @@ import { join, resolve } from 'node:path';
 
 export const root = resolve(import.meta.dir, '..');
 const checkout = [process.env.CHRONA_TEST_WORKSPACE, resolve(root, '..'), resolve(root, '../../../..')]
-  .find(path => path && existsSync(join(path, 'chrona-module-web', 'file-preview.ts')) && existsSync(join(path, 'chrona-provider-kit', 'src', 'transport', 'preview-bridge.ts')));
-if (!checkout) throw new Error('Set CHRONA_TEST_WORKSPACE to the directory containing Web and Provider Kit.');
+  .find(path => path && existsSync(join(path, 'chrona-module-web', 'file-preview.ts')) && existsSync(join(path, 'chrona-module-providers', 'shared', 'transport', 'preview-bridge.ts')));
+if (!checkout) throw new Error('Set CHRONA_TEST_WORKSPACE to the directory containing Web and Providers.');
 export const webRoot = join(checkout, 'chrona-module-web');
-const providerRoot = join(checkout, 'chrona-provider-kit', 'src', 'transport');
-const [{ createFilePreview }, { createDirectoryBrowser }, { describePreviewPath, streamPreviewFile }, { createPreviewBridge, previewRequest }] = await Promise.all([
+const providerRoot = join(checkout, 'chrona-module-providers', 'shared', 'transport');
+const [{ createFilePreview }, { createDirectoryBrowser }, { describePreviewPath, streamPreviewFile }, { createPreviewBridge }] = await Promise.all([
   import(join(webRoot, 'file-preview.ts')),
   import(join(providerRoot, 'directories.ts')),
   import(join(providerRoot, 'files.ts')),
@@ -21,7 +21,7 @@ export const endpoint = '/api/web/file-preview';
 export const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvXkAAAAASUVORK5CYII=', 'base64');
 
 type Selection = { action: 'stat' | 'list' | 'content'; path: string; baseDir?: string; revision?: string; range?: string };
-type Inspection = { providerId: string; query: string; version: number; args: Selection };
+type Inspection = { providerId: string; query: string; version: number; args: Selection & { token: string } };
 type ReadOverride = (input: Selection, signal: AbortSignal) => Response | Promise<Response> | undefined;
 
 export async function previewFixture(override?: ReadOverride) {
@@ -34,8 +34,7 @@ export async function previewFixture(override?: ReadOverride) {
     const preview = createFilePreview(async (inspection: Inspection) => {
       inspections.push(inspection);
       if (inspection.providerId !== providerId) throw new Error(`Unexpected execution node: ${inspection.providerId}`);
-      const input: Selection = previewRequest.parse(inspection.args);
-      return { data: bridge.offer(async (signal: AbortSignal) => {
+      return { data: await bridge.inspect(inspection.version, inspection.args, async (input: Selection, signal: AbortSignal) => {
         const supplied = await override?.(input, signal);
         if (supplied) return supplied;
         if (input.action === 'list') return Response.json(await browser.list(input.path, false, true));
@@ -43,7 +42,7 @@ export async function previewFixture(override?: ReadOverride) {
         if (!input.revision) throw new Error('Content requires the described revision');
         return streamPreviewFile(browser, input, input.revision, signal, input.range);
       }) };
-    }, async () => ({ items: [{ id: providerId, inspections: [{ query: 'preview', scope: 'provider', version: 1 }] }] }));
+    }, async () => ({ items: [{ id: providerId, inspections: [{ query: 'preview', scope: 'provider', version: 2 }] }] }));
     return {
       directory, inspections,
       async handle(request: Request): Promise<Response> {

@@ -118,7 +118,7 @@ export default defineChronaPage(function FilesPage() {
     const input = props.input as WorkspaceInput;
     return input.view === 'tree' ? <WorkspaceExplorer key={input.scope} {...input}/> : <PreviewPage initialDraft={input.draft} changeDraft={input.changeDraft} saveText={input.saveText} quote={input.quote} navigateFile={input.navigateFile} scope={input.scope} source={input.file}/>;
   }
-  return id === 'preview' ? <PreviewPage/> : id === 'sidebar' ? <DirectoryPanel /> : <Library/>;
+  return id === 'sidebar' ? <DirectoryPanel /> : <Library/>;
 });
 
 function DirectoryPanel() {

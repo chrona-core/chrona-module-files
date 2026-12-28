@@ -30,11 +30,6 @@ export function HandlerDirectory() {
   </>;
 }
 
-function legacyDefault(key: string) {
-  try { return localStorage.getItem(key) ?? ''; }
-  catch (error) { console.warn('files.open.read', error); return ''; }
-}
-
 export function OpenWith({ name, mime, url, text, onChange, loading, children }: {
   name: string; mime: string; loading?: boolean; url?: string; text?: string; onChange?: (value: string) => void; children: ReactNode;
 }) {
@@ -42,19 +37,15 @@ export function OpenWith({ name, mime, url, text, onChange, loading, children }:
   const zh = useLocale() === 'zh-CN';
   const mode = onChange ? 'edit' : 'preview';
   const ext = name.toLowerCase().match(/\.[^.]+$/)?.[0];
-  const key = `files.open.${mode}.${ext}`;
-  const [legacy, setLegacy] = useState(() => ext ? legacyDefault(key) : '');
   const [choice, choose] = useState<string>();
   if (loading || !ext || !fileOpening) return children;
-  const { saved, configured, change, conflict } = association(fileOpening.preferences, mode, ext, legacy);
+  const { saved, configured, change, conflict } = association(fileOpening.preferences, mode, ext);
   const handlers = directory(fileHandlers, fileOpening.catalog).flatMap(({ handler, status }) =>
     status === 'available' && handler?.extensions.includes(ext) && handler.modes.includes(mode) ? [handler] : []);
   const active = handlers.find(handler => ref(handler) === (choice ?? saved));
   const resettable = conflict || (!!saved && saved !== 'builtin');
   if (!handlers.length && !resettable) return children;
   const save = (target: string) => fileOpening.save(change(target), () => {
-    try { localStorage.removeItem(key); } catch (error) { console.warn('files.open.clear', error); }
-    setLegacy('');
     choose(undefined);
   });
   return <>
