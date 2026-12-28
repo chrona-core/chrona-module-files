@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Markdown, Select, Stack, Textarea, useLocale } from '@chrona/web-ui';
+import { Button, Select, Stack, Textarea, useLocale } from '@chrona/web-ui';
+import { FileMarkdown, ReadingWidth } from './markdown';
 
 async function highlighting() {
   const [{syntaxHighlighting}, {classHighlighter}] = await Promise.all([import('@codemirror/language'), import('@lezer/highlight')]);
@@ -21,12 +22,14 @@ function reportSelection(state:import('@codemirror/state').EditorState, selected
   selected(state.sliceDoc(from,to), state.doc.lineAt(from).number, state.doc.lineAt(Math.max(from,to-1)).number);
 }
 
-export function ReadOnlySource({name, text, children, top, cursor, selected}: { selected?:SelectionHandler; cursor?(position:string):void; name:string; text:string; children:React.ReactNode; top:number }) {
+export function ReadOnlySource({name, text, children, top, cursor, selected}: { selected?:SelectionHandler; cursor?(position:string):void; name:string; text:string; children:React.ReactNode | ((pending:boolean)=>React.ReactNode); top:number }) {
   const parent = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
   const language = extensions[name.toLowerCase().split('.').pop()!];
+  const enhanced = !!language || text.includes('\n', 1024);
   useEffect(() => {
-    if (!language && !text.includes('\n', 1024)) return;
+    if (!enhanced) return;
     let disposed = false;
     let view: import('codemirror').EditorView | undefined;
     async function load() {
@@ -49,10 +52,10 @@ export function ReadOnlySource({name, text, children, top, cursor, selected}: { 
       const current = view;
       requestAnimationFrame(() => { if (!disposed) current.scrollDOM.scrollTop = top; });
     }
-    void load().catch(() => { if (!disposed) setReady(false); });
+    void load().catch(() => { if (!disposed) { setReady(false); setFailed(true); } });
     return () => { disposed = true; view?.destroy(); };
-  }, [language,name,text,cursor]);
-  return <><div ref={parent} className="preview-source" hidden={!ready}/>{!ready && children}</>;
+  }, [enhanced,language,name,text,cursor]);
+  return <><div ref={parent} className="preview-source" hidden={!ready}/>{!ready && (typeof children === 'function' ? children(enhanced && !failed) : children)}</>;
 }
 
 export function Editor({ name, label, value, baseline, change, pending, renderImage, selected }: {
@@ -68,9 +71,13 @@ export function Editor({ name, label, value, baseline, change, pending, renderIm
   latest.current = value;
   const suffix = name.toLowerCase().split('.').pop()!;
   const key = 'files.language.' + suffix;
-  const [language, setLanguage] = useState(() => localStorage.getItem(key) ?? extensions[suffix] ?? 'text');
+  const [language, setLanguage] = useState(() => {
+    const fallback = extensions[suffix] ?? 'text';
+    try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+  });
   const [diff, setDiff] = useState(false);
   const [split, setSplit] = useState(false);
+  const [wide, setWide] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let disposed = false;
@@ -97,8 +104,9 @@ export function Editor({ name, label, value, baseline, change, pending, renderIm
   const buffer = <div inert={pending} ref={parent}/>;
   if (selected) return <>
     <div className="files-edit" hidden={split}>{buffer}</div>
-    {split && <div className="preview-document"><Markdown content={value} renderImage={renderImage}/></div>}
+    {split && <FileMarkdown wide={wide} content={value} renderImage={renderImage}/>}
     <footer className="preview-status">
+      {split && <ReadingWidth wide={wide} toggle={()=>setWide(!wide)}/>}
       <span>{value!==baseline ? (zh?'未保存':'Unsaved') : (zh?'未修改':'Unchanged')}</span>
       {language === 'markdown' && <Button type="button" size="xs" variant="ghost" onClick={()=>setSplit(!split)}>{split ? (zh?'源码':'Source') : (zh?'文档预览':'Preview')}</Button>}
       {!split && <Button type="button" size="xs" variant="ghost" aria-pressed={diff} onClick={()=>setDiff(!diff)}>{zh?'对比修改':'Diff'}</Button>}
@@ -108,10 +116,10 @@ export function Editor({ name, label, value, baseline, change, pending, renderIm
   return <Stack>
     <Stack row>
       <Select label={zh?'语言':'Language'} value={language} options={['text', ...Object.keys(languages)].map(value=>({value,label:value}))}
-        onChange={v=>{setLanguage(v); localStorage.setItem(key,v);}} />
+        onChange={v=>{setLanguage(v); try { localStorage.setItem(key,v); } catch {}}} />
       <Button type="button" variant="outline" aria-pressed={diff} onClick={()=>setDiff(!diff)}>{zh?'对比修改':'Diff'}</Button>
       {language === 'markdown' && <Button type="button" variant="outline" aria-pressed={split} onClick={()=>setSplit(!split)}>{zh?'分屏预览':'Split preview'}</Button>}
     </Stack>
-    <div className="files-edit">{buffer}{split && language === 'markdown' && <Markdown content={value} renderImage={renderImage}/>}</div>
+    <div className="files-edit">{buffer}{split && language === 'markdown' && <FileMarkdown content={value} renderImage={renderImage}/>}</div>
   </Stack>;
 }

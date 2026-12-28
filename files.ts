@@ -8,7 +8,12 @@ import { pipeline } from "node:stream/promises";
 type Version = { version: string; at: string; size: number; deleted: boolean; hash: string | null };
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
-const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= 16_384;
+const PAGE_BYTES = 16_384;
+const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= PAGE_BYTES;
+function pageOffset(value: unknown = 0) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Invalid offset');
+  return value;
+}
 function safeTarget(info: Awaited<ReturnType<typeof lstat>>) {
   return info.isDirectory() || (info.isFile() && info.nlink === 1);
 }
@@ -48,7 +53,10 @@ class FilesRuntime {
     return current;
   }
   private async openFile(path: string) {
-    const handle = await open(await this.target(path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    return this.openRegular(await this.target(path));
+  }
+  private async openRegular(file: string) {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.nlink !== 1) throw new Error("Not a safe file");
@@ -59,6 +67,18 @@ class FilesRuntime {
   private async versions(path: string): Promise<Version[]> {
     try { return JSON.parse(await readFile(join(this.versionDir(path), "index.json"), "utf8")); }
     catch (error) { if (missing(error)) return []; throw error; }
+  }
+  private async history(path: string, offset: number) {
+    const items = await this.versions(path), versions: Version[] = [];
+    for (let i = offset; i < items.length; i++) {
+      versions.push(items[i]!);
+      if (!fits({ versions, truncated: true, nextOffset: i + 1 })) {
+        versions.pop();
+        if (!versions.length) throw new Error('Version metadata exceeds page size');
+        return { versions, truncated: true, nextOffset: i };
+      }
+    }
+    return { versions };
   }
   private async record(path: string, at: string) {
     const items = await this.versions(path), dir = this.versionDir(path), version = randomUUID();
@@ -80,7 +100,7 @@ class FilesRuntime {
       return;
     }
     items.push({ version, at, size, deleted: hash === null, hash });
-    const removed = items.splice(0, Math.max(0, items.length - 20)), temporary = join(dir, "index.tmp");
+    const temporary = join(dir, 'index.tmp');
     try {
       await writeFile(temporary, JSON.stringify(items));
       await rename(temporary, join(dir, "index.json"));
@@ -88,17 +108,16 @@ class FilesRuntime {
       if (hash !== null) await rm(snapshot, { force: true });
       throw error;
     }
-    // The new index is committed. A cleanup failure must not roll back the document.
-    for (const item of removed) if (!item.deleted) await rm(join(dir, item.version), { force: true }).catch(error => {
-      console.error(JSON.stringify({ component: 'files', event: 'snapshot_cleanup_failed', error: String(error) }));
-    });
   }
-  private async tree(path: string): Promise<string[]> {
-    const full = await this.target(path), info = await lstat(full);
-    if (info.isFile()) return [path];
-    const result: string[] = [];
-    for (const entry of await readdir(full)) result.push(...await this.tree(posix.join(path, this.relative(entry))));
-    return result;
+  private async tree(path: string, destination: string, files: string[]): Promise<string> {
+    let longest = this.relative(destination);
+    const full = await this.target(this.relative(path)), info = await lstat(full);
+    if (info.isFile()) { files.push(path); return longest; }
+    for (const entry of await readdir(full)) {
+      const child = await this.tree(posix.join(path, this.relative(entry)), posix.join(destination, entry), files);
+      if (Buffer.byteLength(child) > Buffer.byteLength(longest)) longest = child;
+    }
+    return longest;
   }
   private async put(path: string, value: Uint8Array, at: string) {
     await this.record(path, at);
@@ -139,35 +158,57 @@ class FilesRuntime {
   }
   private async move(from: string, to: string, at: string) {
     if (from === '.trash' || to.startsWith(from + '/')) throw new Error('Invalid move');
-    const paths = await this.tree(from);
+    const paths: string[] = [];
+    const longest = await this.tree(from, to, paths);
+    // rename checks the directory itself, not the byte length of paths below it.
+    // Validate existing ancestors first; let the filesystem enforce its own limit.
+    try { await lstat(await this.target(to)); throw new Error('Destination already exists'); }
+    catch (error) { if (!missing(error)) throw error; }
+    if (longest !== to) {
+      try { await lstat(join(this.root, longest)); }
+      catch (error) { if (!missing(error)) throw error; }
+    }
     for (const path of paths) await this.record(path, at);
     const destination = await this.target(to, true);
     try { await lstat(destination); throw new Error("Destination already exists"); }
     catch (error) { if (!missing(error)) throw error; }
     await rename(await this.target(from), destination);
+    // The rename is committed. Each remaining index can still succeed independently.
+    let incomplete = false;
     for (const path of paths) {
-      await this.record(path, at);
-      await this.record(to + path.slice(from.length), at);
+      for (const affected of [path, to + path.slice(from.length)]) {
+        try { await this.record(affected, at); }
+        catch (error) {
+          incomplete = true;
+          console.error(JSON.stringify({ component: 'files', event: 'move_history_failed', path: affected, error: String(error) }));
+        }
+      }
     }
+    return incomplete ? { ok: true, path: to, historyIncomplete: true } : { ok: true };
   }
   // eslint-disable-next-line complexity -- Keep link rejection and response-size checks adjacent to directory enumeration.
   private async list(args: ToolArgs) {
     // path and parent let a page browse without joining paths itself.
     const dir = this.relative(args.dir ?? "", true), entries: { name: string; kind: string; path: string }[] = [];
-    let truncated = false;
+    const offset = pageOffset(args.offset), parent = dir ? dir.split('/').slice(0, -1).join('/') : null;
+    let index = 0;
     const filter = String(args.filter ?? '').trim().toLowerCase();
     const names = await readdir(await this.target(dir));
     for (const name of (filter ? names.filter(name => name.toLowerCase().includes(filter)) : names).sort()) {
       // Never expose .git or follow links, including links to other content areas.
       if (name === ".git" || name.includes("\\") || (dir ? dir.length + 1 : 0) + name.length > 2000) continue;
       const info = await lstat(join(this.root, dir, name));
-      if (!safeTarget(info)) continue;
+      if (!safeTarget(info) || index++ < offset) continue;
       entries.push({ name, kind: info.isDirectory() ? "directory" : "file", path: dir ? `${dir}/${name}` : name });
-      if (!fits({ dir, parent: dir, entries, truncated: false })) { entries.pop(); truncated = true; break; }
+      if (!fits({ dir, parent, entries, truncated: false, nextOffset: index })) {
+        entries.pop();
+        if (!entries.length) throw new Error('Directory entry exceeds page size');
+        return { dir, parent, entries, truncated: true, nextOffset: index - 1 };
+      }
     }
-    return { dir, parent: dir ? dir.split("/").slice(0, -1).join("/") : null, entries, truncated };
+    return { dir, parent, entries, truncated: false };
   }
-  private async read(path: string) {
+  private async read(path: string, offset: number) {
     const { handle, size } = await this.openFile(path);
     const mime = Bun.file(join(this.root, path)).type || "application/octet-stream";
     const metadata = { size, mime };
@@ -175,20 +216,24 @@ class FilesRuntime {
     try {
       const textual = mime.startsWith("text/") || /(?:json|xml|javascript|yaml|toml)(?:;|$)/.test(mime);
       if (!textual && (mime !== "application/octet-stream" || /\.(?:bin|dat)$/i.test(path))) return metadata;
-      const sample = Buffer.alloc(Math.min(size, 16_384));
-      const { bytesRead } = await handle.read(sample, 0, sample.length, 0), bytes = sample.subarray(0, bytesRead);
-      truncated = bytesRead < size;
+      if (offset > size) throw new Error('Invalid offset');
+      const sample = Buffer.alloc(Math.min(size - offset, PAGE_BYTES));
+      const { bytesRead } = await handle.read(sample, 0, sample.length, offset), bytes = sample.subarray(0, bytesRead);
+      truncated = offset + bytesRead < size;
       if (bytes.some(byte => byte < 9 || (byte > 13 && byte < 32))) return metadata;
       try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes, { stream: truncated }); }
       catch (error) { if (error instanceof TypeError) return metadata; throw error; }
     } finally { await handle.close(); }
-    const result = { ...metadata, content: text, truncated };
-    if (truncated || !fits(result)) {
-      result.truncated = true;
-      let end = Math.min(text.length, 16_384);
-      do { result.content = text.slice(0, end) + "\n[truncated]"; end = Math.floor(end * 0.8); } while (!fits(result));
+    if (!truncated && fits({ ...metadata, content: text, truncated })) return { ...metadata, content: text, truncated };
+    let content = text;
+    while (content.length) {
+      const page = { ...metadata, content, truncated: true, nextOffset: offset + Buffer.byteLength(content) };
+      if (fits(page)) return page;
+      let end = Math.floor(content.length * 0.8);
+      if (/[\uDC00-\uDFFF]/.test(content.charAt(end))) end--;
+      content = content.slice(0, end);
     }
-    return result;
+    throw new Error('Cannot read complete text character');
   }
   private async write(path: string, args: ToolArgs, at: string) {
     if (typeof args.content !== "string") throw new Error("content must be a string");
@@ -204,12 +249,19 @@ class FilesRuntime {
   private async restore(path: string, args: ToolArgs, at: string) {
     const version = (await this.versions(path)).find(item => item.version === args.version && !item.deleted);
     if (!version) throw new Error("Version not found");
-    const value = await readFile(join(this.versionDir(path), version.version));
+    if (basename(version.version) !== version.version || version.version.includes('\\')) throw new Error('Invalid version');
+    const { handle, size } = await this.openRegular(join(this.versionDir(path), version.version));
+    let value: Buffer;
+    try {
+      if (size !== version.size) throw new Error('Damaged snapshot');
+      value = await handle.readFile();
+      if (value.length !== size || digest(value) !== version.hash) throw new Error('Damaged snapshot');
+    } finally { await handle.close(); }
     return this.put(path, value, at);
   }
   private async remove(path: string, at: string) {
     const trash = `.trash/${randomUUID()}/${path}`;
-    await this.move(path, trash, at); return { ok: true, path: trash };
+    return { ...await this.move(path, trash, at), path: trash };
   }
   private mutate<T>(work: () => Promise<T>) {
     const result = this.mutation.then(work);
@@ -253,14 +305,14 @@ class FilesRuntime {
   async tool(id: string, args: ToolArgs, at: string): Promise<unknown> {
     try {
       if (id === "list") return await this.list(args);
-      if (id === "read") return await this.read(this.relative(args.path));
-      if (id === "history") return { versions: await this.versions(this.relative(args.path)) };
+      if (id === 'read') return await this.read(this.relative(args.path), pageOffset(args.offset));
+      if (id === 'history') return await this.history(this.relative(args.path), pageOffset(args.offset));
       // A mutation owns both the file bytes and the shared history index until completion.
       return await this.mutate(async () => {
         if (id === "move" || id === "copy") {
           const from = this.relative(args.from), to = this.relative(args.to);
-          if (id === "move") await this.move(from, to, at);
-          else await this.copy(from, to, at);
+          if (id === 'move') return this.move(from, to, at);
+          await this.copy(from, to, at);
           return { ok: true };
         }
         const path = this.relative(args.path);

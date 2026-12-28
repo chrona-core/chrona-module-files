@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import fc from 'fast-check';
 import * as fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { createFiles } from './files';
 import { withFilesRoot } from './integration/files-root.fixture';
@@ -8,6 +9,108 @@ import { withFilesRoot } from './integration/files-root.fixture';
 const at = '2026-11-16T00:00:00Z';
 const segment = fc.array(fc.constantFrom('a', 'Z', '0', '文', 'é', '%', ' ', '.', '-'), { minLength: 1, maxLength: 8 })
   .map(parts => `p${parts.join('')}x`);
+
+const historyDir = (data: string, path: string) => join(data, 'history', createHash('sha256').update(path).digest('hex'));
+
+test('[FILES-004/005] post-rename failure reports the actual destination and continues other snapshots', async () => {
+  await withFilesRoot(async ({ content, data }) => {
+    const files = createFiles(content, data);
+    for (const id of ['move', 'delete']) {
+      const path = `${id}/a`;
+      await files.tool('write', { path, content: 'keep' }, at);
+      await fs.mkdir(join(historyDir(data, path), 'index.tmp'));
+      const result = await files.tool(id, { path: id, from: id, to: 'new' }, at) as { path: string };
+      expect(result).toMatchObject({ ok: true, historyIncomplete: true });
+      expect(result.path).toMatch(id === 'move' ? /^new$/ : /^\.trash\/[^/]+\/delete$/);
+      expect(await files.tool('read', { path: result.path + '/a' }, at)).toMatchObject({ content: 'keep' });
+      expect(await files.tool('history', { path: result.path + '/a' }, at)).toMatchObject({ versions: [{ size: 4 }] });
+    }
+  });
+});
+
+test('[FILES-004/005] preflight includes trash prefixes and empty descendants before creating parents', async () => {
+  await withFilesRoot(async ({ content, data }) => {
+    const files = createFiles(content, data);
+    const tail = Array(10).fill('a'.repeat(196)).join('/');
+    await fs.mkdir(join(content, 'src', tail), { recursive: true });
+    for (const [id, args] of [['delete', { path: 'src' }], ['delete', { path: 'src/' + tail }],
+      ['move', { from: 'src', to: 'parent/' + 'b'.repeat(40) }]] as const) {
+      expect(await files.tool(id, args, at)).toEqual({ error: 'Invalid content path' });
+    }
+    expect(await fs.readdir(content)).toEqual(['src']);
+    expect(await fs.readdir(data)).toEqual([]);
+  });
+});
+
+test('[FILES-004] a directory rename must not strand descendants beyond the filesystem byte limit', async () => {
+  await withFilesRoot(async ({ content, data }) => {
+    const segment = '文'.repeat(80), tail = Array(15).fill(segment).join('/');
+    const to = [segment, segment, segment].join('/');
+    await fs.mkdir(join(content, 'src', tail), { recursive: true });
+    try { await fs.lstat(join(content, to, tail)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; // No such limit on this filesystem.
+      expect(error).toHaveProperty('code', 'ENAMETOOLONG');
+    }
+    try {
+      expect(await createFiles(content, data).tool('move', { from: 'src', to }, at)).toHaveProperty('error');
+      expect(await fs.readdir(join(content, 'src', tail))).toEqual([]);
+    } finally {
+      if (!(await fs.readdir(content)).includes('src')) await fs.rename(join(content, to), join(content, 'src'));
+    }
+  });
+});
+
+test('[FILES-006/007] old versions remain restorable; damaged bytes never replace current content', async () => {
+  await withFilesRoot(async ({ content, data }) => {
+    const path = 'doc', files = createFiles(content, data);
+    for (let i = 0; i < 100; i++) await files.tool('write', { path, content: String(i) }, at);
+    const reopen = createFiles(content, data);
+    const first = await reopen.tool('history', { path }, at) as { versions: { version: string }[]; nextOffset: number };
+    expect(first.nextOffset).toBe(first.versions.length);
+    const last = await reopen.tool('history', { path, offset: first.nextOffset }, at) as typeof first;
+    expect(first.versions.length + last.versions.length).toBe(100);
+    const version = first.versions[0]!.version;
+    const snapshot = join(historyDir(data, path), version);
+    for (const bytes of ['X', 'longer']) {
+      await fs.writeFile(snapshot, bytes);
+      expect(await reopen.tool('restore', { path, version }, at)).toHaveProperty('error');
+      expect(await fs.readFile(join(content, path), 'utf8')).toBe('99');
+    }
+    await fs.unlink(snapshot);
+    await fs.symlink(join(content, 'other'), snapshot);
+    await fs.writeFile(join(content, 'other'), '0');
+    expect(await reopen.tool('restore', { path, version }, at)).toHaveProperty('error');
+    expect(await fs.readFile(join(content, path), 'utf8')).toBe('99');
+    await fs.unlink(snapshot);
+    await fs.writeFile(snapshot, '0');
+    expect(await reopen.tool('restore', { path, version }, at)).toEqual({ ok: true });
+    expect(await fs.readFile(join(content, path), 'utf8')).toBe('0');
+  });
+});
+
+test('[FILES-001/002] pages concatenate without missing names, markers or split UTF-8', async () => {
+  await withFilesRoot(async ({ content, data }) => {
+    const files = createFiles(content, data), path = 'text.txt', text = '😀"\\\n文'.repeat(5000);
+    await fs.writeFile(join(content, path), text);
+    for (let i = 0; i < 140; i++) await fs.writeFile(join(content, 'a'.repeat(120) + i), '');
+    const names: string[] = [];
+    let output = '';
+    for (const id of ['list', 'read']) {
+      let offset = 0;
+      for (;;) {
+        const page = await files.tool(id, { path, offset }, at) as { entries: { name: string }[]; content: string; truncated: boolean; nextOffset: number };
+        if (id === 'list') names.push(...page.entries.map(entry => entry.name));
+        else output += page.content;
+        if (!page.truncated) break;
+        expect(page.nextOffset).toBeGreaterThan(offset);
+        offset = page.nextOffset;
+      }
+    }
+    expect(names).toEqual((await fs.readdir(content)).sort());
+    expect(output).toBe(text);
+  });
+});
 
 test('[FILES-107] folders and copies are exclusive, relative and preserve source bytes', async () => {
   await withFilesRoot(async ({ content, data }) => {
@@ -19,6 +122,7 @@ test('[FILES-107] folders and copies are exclusive, relative and preserve source
     await files.tool('write',{path:'docs/a',content:'updated'},at);
     expect(await copy('docs/b')).toHaveProperty('error');
     expect(await copy('../outside')).toHaveProperty('error');
+    expect(await files.tool('copy', { from: 'docs', to: 'folder-copy' }, at)).toHaveProperty('error');
     expect(await fs.readFile(join(content,'docs/b'),'utf8')).toBe('original');
     expect(await files.tool('history',{path:'docs/b'},at)).toMatchObject({versions:[{deleted:false}]});
   });

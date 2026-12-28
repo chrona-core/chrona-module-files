@@ -2,7 +2,8 @@ import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react';
 import { Editor, extensions, ReadOnlySource } from './editor';
 import { Copy, Download } from 'lucide-react';
 import { OpenWith } from './open-with';
-import { Alert, Button, ScrollArea, type WorkspaceInput, RowActionMenu, Table, FilterablePicker, Input, Markdown, StatusBanner, useLocale } from '@chrona/web-ui';
+import { Alert, Button, type WorkspaceInput, RowActionMenu, Table, FilterablePicker, Input, StatusBanner, useLocale } from '@chrona/web-ui';
+import { FileMarkdown, ReadingWidth } from './markdown';
 import { DocumentReader, officeFile, PdfName } from './pdf';
 
 function records(text: string, separator: string) {
@@ -155,8 +156,8 @@ function RelatedImage({path, alt, open,props}: {path:string; alt:string; open(pa
 // Chat retains the file object for the life of an open tab. Reopening creates a new one.
 const recent = new Map<string, { tab?: object; file: FileEntry; text: string; top: number; source: boolean }>();
 type WorkspaceFile = Extract<WorkspaceInput, {view:'file'}>;
-export default function PreviewPage({project, source, scope, navigateFile, saveText, quote, initialDraft, changeDraft}: {
-  project?: string; initialDraft?: WorkspaceFile['draft']; changeDraft?: WorkspaceFile['changeDraft']; source:Record<string,unknown>;
+export default function PreviewPage({source, scope, navigateFile, saveText, quote, initialDraft, changeDraft}: {
+  initialDraft?: WorkspaceFile['draft']; changeDraft?: WorkspaceFile['changeDraft']; source:Record<string,unknown>;
 } & Pick<WorkspaceFile, 'saveText'|'quote'|'navigateFile'|'scope'>) {
   const props = source;
   const zh = useLocale() === 'zh-CN';
@@ -256,11 +257,12 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
   const file = result?.key === key ? result.entry : undefined;
   const media = file && file.kind !== 'directory' && file.url ? officeFile.test(file.name) ? 'office' : file.mime === 'application/pdf' ? 'pdf' : file.name.toLowerCase().match(/\.(pdf|mp3|wav|ogg|m4a|mp4|webm|mov)$/)?.[1] : undefined;
   const markdown = file?.kind === 'text' && /\.(md|markdown)$/i.test(file.name);
+  const [wide,setWide] = useState(false);
   const rendered = markdown && !showSource;
   useEffect(() => { if (hasTarget && !rendered) marked.current?.scrollIntoView({ block: 'center' }); }, [selection, hasTarget, rendered, currentLine]);
   useLayoutEffect(() => {
     if (!scope || busy || error || file?.kind !== 'text' || !file.revision || media) return;
-    const viewport = page.current?.querySelector<HTMLElement>('.preview-lines, .markdown, .cm-scroller');
+    const viewport = page.current?.querySelector<HTMLElement>('.preview-lines, .preview-document, .cm-scroller');
     const old = recent.get(key);
     if (viewport && !currentLine && old && old.file.revision === file.revision && old.source === showSource) viewport.scrollTop = old.top;
     if (text.length >= 512 * 1024) return;
@@ -323,7 +325,8 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
     } catch (reason) { setFailure(reason instanceof Error ? reason.message : String(reason)); }
     finally { setSaving(false); }
   }
-  const plain = !rendered && file?.kind === 'text' && !media && <pre className="preview-lines">{lines.map((line, index) => {
+  // Show the first screen while streaming or waiting for CodeMirror, not a second full editor.
+  const plain = (pending:boolean) => <pre className="preview-lines">{(pending ? lines.slice(0,100) : lines).map((line, index) => {
     const number = index + 1;
     return <span key={number} ref={number === currentLine ? marked : undefined} className={currentLine && number >= currentLine && number <= (find ? currentLine : selection.endLine ?? currentLine) ? 'preview-line marked' : 'preview-line'}><span aria-hidden="true">{number}</span><code>{line || ' '}</code></span>;
   })}</pre>;
@@ -353,7 +356,7 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
     </OpenWith>
   </section>;
   const reader = media === 'pdf' || media === 'office';
-  const preview = <section className={reader?'preview-page pdf-page':'preview-page'} data-workspace="true" ref={page}>
+  return <section className={reader?'preview-page pdf-page':'preview-page'} data-workspace="true" ref={page}>
     <div className="preview-actions">
       {stack.length > 1 && <Button size="sm" variant="outline" onClick={() => setStack(previous => previous.slice(0, -1))}>{zh?'返回':'Back'}</Button>}
       <span className="preview-path" title={path} aria-label={path}>{reader && file ? <PdfName path={path} name={file.name}/> : breadcrumb}</span>
@@ -362,6 +365,7 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
         <Button size="sm" variant="outline" onClick={()=>{setEdit({name:file.name, baseline:text, revision:file.revision!});setDraft(text);setExcerpt('');setFailure('');}}>{zh?'编辑':'Edit'}</Button>}
       {isHtml && <Button size="sm" variant="outline" onClick={()=>setHtml(!html)}>{html ? (zh?'源码':'Source') : (zh?'隔离预览':'Sandbox preview')}</Button>}
       <RowActionMenu label={zh?'文件操作':'File actions'} items={[{label:zh?'复制路径':'Copy path',icon:<Copy/>,onClick:()=>void copy()}]}/>
+      {rendered && <ReadingWidth wide={wide} toggle={()=>setWide(!wide)}/>}
       {markdown && <Button size="sm" variant="outline" onClick={() => setShowSource(value => !value)}>{rendered ? (zh?'源码':'Source') : 'Markdown'}</Button>}
       {file && file.kind !== 'directory' && file.url && <a aria-label={zh?'下载':'Download'} title={zh?'下载':'Download'} href={file.url} download={file.name} onClick={async event=>{
         if(!file.expires || file.expires>Date.now()+2000)return;
@@ -396,7 +400,7 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
     {media && file.url && (reader ? <DocumentReader key={file.url} url={file.url} name={file.name} retry={()=>retry(n=>n+1)}/> : ['mp3','wav','ogg','m4a'].includes(media) ? <audio controls src={file.url} onError={()=>setMediaError(true)}/> : <video controls src={file.url} onError={()=>setMediaError(true)}/>)}
     {!media && file?.kind === 'binary' && <StatusBanner title={zh?'此文件类型暂不支持预览。':'Preview unavailable for this file type.'}>{file.mime} · {file.size.toLocaleString()} B</StatusBanner>}
     {isHtml && html && <iframe title={path} sandbox="" referrerPolicy="no-referrer" srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">` + text}/>}
-    {!media && !(isHtml && html) && file?.kind === 'text' && <StructuredText key={file.path} name={selection.startLine ? '' : file.name} text={text}>{rendered ? <Markdown content={text} onLinkClick={href => {
+    {!media && !(isHtml && html) && file?.kind === 'text' && <StructuredText key={file.path} name={selection.startLine ? '' : file.name} text={text}>{rendered ? <FileMarkdown wide={wide} content={text} onLinkClick={href => {
       if (/^https?:\/\//i.test(href)) return false;
       if (/^[a-z][a-z\d+.-]*:|^[#?\\/]/i.test(href)) return true;
       try {
@@ -407,7 +411,7 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
     }} renderImage={(src,alt)=>{
       const path = /^(?:[A-Za-z]:)?[/\\]/.test(src) ? src : file.path.replace(/[^/\\]+$/, '') + src;
       return <RelatedImage props={props} key={path} path={path} alt={alt} open={browse}/>;
-    }} /> : busy || currentLine || find ? plain : <ReadOnlySource selected={selectedCode} cursor={setCursor} name={file.name} text={text} top={recent.get(key)?.top ?? 0}>{plain}</ReadOnlySource>}</StructuredText>}
+    }} /> : busy || currentLine || find ? plain(busy && !currentLine && !find) : <ReadOnlySource selected={selectedCode} cursor={setCursor} name={file.name} text={text} top={recent.get(key)?.top ?? 0}>{plain}</ReadOnlySource>}</StructuredText>}
     {file?.kind === 'text' && text.length >= 512 * 1024 && <p>{zh?'已达到文本预览上限。':'Text preview limit reached.'}</p>}
     </OpenWith>}
     {!reader && file && file.kind !== 'directory' && <footer className="preview-status">
@@ -415,5 +419,4 @@ export default function PreviewPage({project, source, scope, navigateFile, saveT
       {file.kind === 'text' && <><span>{extensions[file.name.split('.').pop()!.toLowerCase()] ?? (isHtml ? 'HTML' : 'Text')}</span><span>UTF-8</span>{!rendered && !html && <span>{currentLine ? currentLine+':1' : cursor}</span>}</>}
     </footer>}
   </section>;
-  return project && !reader ? <ScrollArea label={project}>{preview}</ScrollArea> : preview;
 }

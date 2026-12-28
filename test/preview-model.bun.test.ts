@@ -56,11 +56,26 @@ test('valid preview selections round-trip through Web, local metadata and revisi
 const valid = { providerId, action: 'stat', path: 'file.txt' };
 const invalidSelection = fc.oneof(
   fc.constantFrom(null, false, 3, '', 'x'.repeat(151)).map(provider => ({ ...valid, providerId: provider })),
-  fc.constantFrom(null, [], '', 'x'.repeat(4097)).map(path => ({ ...valid, path })),
-  fc.constantFrom(null, [], '', 'x'.repeat(4097)).map(baseDir => ({ ...valid, baseDir })),
+  fc.constantFrom(null, [], '').map(path => ({ ...valid, path })),
+  fc.constantFrom(null, [], '').map(baseDir => ({ ...valid, baseDir })),
   fc.constantFrom(null, false, 'content', 'read').map(action => ({ ...valid, action })),
   fc.string().map(revision => ({ ...valid, revision })),
 );
+
+test('long preview paths reach the node intact and are rejected before file access', async () => {
+  let accessed = false;
+  const fixture = await previewFixture(() => { accessed = true; return Response.json({}); });
+  try {
+    const long = 'x/'.repeat(2048) + 'y';
+    for (const selection of [{ ...valid, path: long }, { ...valid, baseDir: long }]) {
+      const response = await fixture.handle(post(selection));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ code: 'invalid' });
+    }
+    expect(fixture.inspections.map(({ args }) => [args.path, args.baseDir])).toEqual([[long, undefined], [valid.path, long]]);
+    expect(accessed).toBe(false);
+  } finally { await fixture.close(); }
+});
 
 test('invalid preview selections are rejected before contacting the execution node', async () => {
   const fixture = await previewFixture();

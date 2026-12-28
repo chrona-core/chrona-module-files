@@ -24,7 +24,7 @@ type Selection = { action: 'stat' | 'list' | 'content'; path: string; baseDir?: 
 type Inspection = { providerId: string; query: string; version: number; args: Selection & { token: string } };
 type ReadOverride = (input: Selection, signal: AbortSignal) => Response | Promise<Response> | undefined;
 
-export async function previewFixture(override?: ReadOverride) {
+export async function previewFixture(override?: ReadOverride, inlineText = false) {
   const scratch = await mkdtemp(join(tmpdir(), 'chrona-file-viewer-preview-'));
   const bridge = createPreviewBridge();
   try {
@@ -38,11 +38,11 @@ export async function previewFixture(override?: ReadOverride) {
         const supplied = await override?.(input, signal);
         if (supplied) return supplied;
         if (input.action === 'list') return Response.json(await browser.list(input.path, false, true));
-        if (input.action === 'stat') return Response.json(await describePreviewPath(browser, input));
+        if (input.action === 'stat') return Response.json(await describePreviewPath(browser, input, inlineText));
         if (!input.revision) throw new Error('Content requires the described revision');
         return streamPreviewFile(browser, input, input.revision, signal, input.range);
       }) };
-    }, async () => ({ items: [{ id: providerId, inspections: [{ query: 'preview', scope: 'provider', version: 2 }] }] }));
+    }, async () => ({ items: [{ id: providerId, inspections: [{ query: 'preview', scope: 'provider', version: inlineText ? 3 : 2 }] }] }));
     return {
       directory, inspections,
       async handle(request: Request): Promise<Response> {

@@ -125,7 +125,7 @@ function SearchResults({ query, list, row, search }: ViewProps & { query: string
   const [status, setStatus] = useState<'busy' | 'done' | 'partial' | 'error'>('busy');
   useEffect(() => {
     let cancelled = false;
-    // Bound remote round trips and DOM size. list has no abort signal; stop scheduling on cleanup.
+    // list has no abort signal; stop scheduling on cleanup.
     const timer = setTimeout(async () => {
       if (search) {
         try {
@@ -140,10 +140,8 @@ function SearchResults({ query, list, row, search }: ViewProps & { query: string
       const pending = [''];
       const matches: typeof results = [];
       let partial = false;
-      let scanned = 0;
-      while (pending.length && scanned < 100 && matches.length < 100) {
-        const batch = pending.splice(0, Math.min(3, 100 - scanned));
-        scanned += batch.length;
+      while (pending.length) {
+        const batch = pending.splice(0, 3);
         const responses = await Promise.allSettled(batch.map(list));
         if (cancelled) return;
         for (const [index, result] of responses.entries()) {
@@ -154,20 +152,19 @@ function SearchResults({ query, list, row, search }: ViewProps & { query: string
             const path = parent ? parent + '/' + entry.name : entry.name;
             if (entry.kind === 'directory') pending.push(path);
             else if (entry.name.toLowerCase().includes(needle)) {
-              if (matches.length === 100) { partial = true; break; }
               matches.push({ path, entry });
             }
           }
         }
         setResults([...matches]);
       }
-      setStatus(partial || pending.length ? 'partial' : 'done');
+      setStatus(partial ? 'partial' : 'done');
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [list, query, search]);
   return <div className="files-tree-scroll">
     <div role="status" className="files-tree-status">{status === 'error' ? (zh?'无法搜索，请检查 Git 项目和节点版本。':'Cannot search. Check the Git project and node version.') : status === 'busy' ? (zh?'正在查找…':'Searching…')
-      : status === 'partial' ? (zh?'仅部分结果：目录不可读、已截断或达到搜索上限。':'Partial results: unreadable folders, truncated listings or search limit reached.')
+      : status === 'partial' ? (zh?'仅部分结果：目录不可读或节点返回内容已截断。':'Partial results: unreadable folders or truncated node response.')
       : zh ? `找到 ${results.length} 个文件` : `${results.length} files found`}</div>
     {results.map(({ path, entry }) => row(path, entry))}
   </div>;

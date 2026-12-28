@@ -35,7 +35,7 @@ export async function startBrowser() {
 
 type BrowserFixture = Awaited<ReturnType<typeof startBrowser>>;
 type PreviewFixture = Awaited<ReturnType<typeof previewFixture>>;
-type PreviewProps = { library?:boolean; scope?: string; path: string; providerId?: string; baseDir?: string; startLine?: number; endLine?: number };
+type PreviewProps = { main?:Record<string,string>; chat?:boolean; library?:boolean; scope?: string; path: string; providerId?: string; baseDir?: string; startLine?: number; endLine?: number };
 
 export async function withPreviewPage(
   { browser, javascript, vendors, csp, stylesheet }: BrowserFixture,

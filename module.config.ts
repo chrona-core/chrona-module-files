@@ -8,8 +8,8 @@ const metadata = {
   schema: 1,
   title: "Files",
   titleZh: "文件",
-  description: "在浏览器中浏览、编辑和整理文档，并查看文件历史。",
-  descriptionEn: "Browse, edit, and organize documents and view file history.",
+  description: "浏览授权工作区和项目文件，预览并下载文件。",
+  descriptionEn: "Browse authorized workspaces and projects, preview files and download originals.",
   category: "Productivity",
   categoryZh: "效率工具",
   icon: "folder-open"
@@ -76,7 +76,8 @@ export default defineModule({
         },
       ],
       input: z.strictObject({
-        filter: z.string().describe("Case-insensitive name substring applied before truncation.").optional(),
+        offset: z.int().nonnegative().describe("Resume with nextOffset using the same dir and filter.").optional(),
+        filter: z.string().describe("Case-insensitive name substring applied before pagination.").optional(),
         dir: z.string().describe("Directory relative to the content root. Omit or use an empty string for the root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed.").optional(),
       }),
       output: z.union([
@@ -89,13 +90,14 @@ export default defineModule({
               path: z.string().describe("Safe file or directory path relative to the content root."),
             })),
           truncated: z.boolean(),
+          nextOffset: z.int().optional(),
         }),
         z.strictObject({ error: z.string() }),
       ]),
     },
     read: {
       contract: "documents",
-      description: "Read text (truncated to fit); binary files return size and MIME only.",
+      description: "Read a UTF-8 text page; concatenate content in order using nextOffset until truncated is false. Binary files return metadata only.",
       examples: [{ args: { path: "reports/summary.txt" } }],
       sideEffects: [],
       errors: [
@@ -107,6 +109,7 @@ export default defineModule({
       ],
       visibility: ["modules", "owner"],
       input: z.strictObject({
+        offset: z.int().nonnegative().describe("Byte position from nextOffset.").optional(),
         path: z.string().describe("File path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."),
       }),
       output: z.union([
@@ -115,6 +118,7 @@ export default defineModule({
           mime: z.string(),
           content: z.string().optional(),
           truncated: z.boolean().optional(),
+          nextOffset: z.int().optional(),
         }),
         z.strictObject({ error: z.string() }),
       ]),
@@ -139,7 +143,7 @@ export default defineModule({
     },
     copy: {
       agent: "explicit",
-      description: "Copy a document to a new library path without overwriting.",
+      description: "Copy a regular file (not a directory) to a new library path without overwriting.",
       examples: [{ args: { from: "notes.txt", to: "copy.txt" }, result: { ok: true } }],
       sideEffects: ["Copy a document to a new library path without overwriting."],
       errors: [
@@ -150,7 +154,7 @@ export default defineModule({
         },
       ],
       input: z.strictObject({
-        from: z.string().describe("Source file or directory path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."),
+        from: z.string().describe("Source file path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."),
         to: z.string().describe("Destination path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."),
       }),
       output: z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ error: z.string() })]),
@@ -185,7 +189,11 @@ export default defineModule({
         from: z.string().describe("Source file or directory path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."),
         to: z.string().describe("Destination path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."),
       }),
-      output: z.union([z.strictObject({ ok: z.literal(true) }), z.strictObject({ error: z.string() })]),
+      output: z.union([
+        z.strictObject({ ok: z.literal(true) }),
+        z.strictObject({ ok: z.literal(true), path: z.string(), historyIncomplete: z.literal(true).describe("Already moved. Inspect history at both paths; do not repeat the move.") }),
+        z.strictObject({ error: z.string() }),
+      ]),
     },
     delete: {
       description: "Move a file or directory into .trash, preserving its history.",
@@ -209,20 +217,24 @@ export default defineModule({
       output: z.union([
         z.strictObject({
           ok: z.literal(true),
+          historyIncomplete: z.literal(true).describe("Already moved to trash. Inspect history at both paths; do not repeat deletion.").optional(),
           path: z.string().describe("Safe path to the moved file or directory under .trash, relative to the content root."),
         }),
         z.strictObject({ error: z.string() }),
       ]),
     },
     history: {
-      description: "List the last 20 file versions, oldest first; deleted versions are marked.",
+      description: "List versions oldest first, including deletions. Continue with nextOffset when present.",
       examples: [{ args: { path: "reports/summary.txt" }, result: { versions: [] } }],
       sideEffects: [],
       input: z.strictObject({
         path: z.string().describe("File path relative to the content root. Use forward slashes and omit a leading slash. Empty, ., .. and .git segments and backslashes are disallowed."),
+        offset: z.int().nonnegative().optional(),
       }),
       output: z.union([
         z.strictObject({
+          truncated: z.boolean().optional(),
+          nextOffset: z.int().optional(),
           versions: z.array(z.strictObject({
               version: z.string(),
               at: z.string(),
@@ -268,10 +280,9 @@ export default defineModule({
         description: metadata.descriptionEn,
         icon: metadata.icon,
         layout: "workspace",
-        tools: ["list", "read", "write", "delete", "move", "history", "restore", "mkdir", "copy"],
+        tools: ["read"],
         transfer: { tool: "file-transfer" },
       },
-      sidebar: { surface: "inline", match: { slot: "workspace.sidebar" }, tools: ["list"] },
       workspace: { surface: "inline", match: { slot: "files.workspace" }, tools: [] },
     },
   },

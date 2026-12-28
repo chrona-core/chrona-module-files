@@ -35,26 +35,27 @@ try {
   }
   await tool("write", { path: "long.txt", content: '😀"\\\n'.repeat(3000) });
   const long = await tool("read", { path: "long.txt" });
-  assert.equal(long.truncated, true); assert.ok(long.content.endsWith("[truncated]"));
+  assert.equal(long.truncated, true); assert.equal(long.nextOffset, Buffer.byteLength(long.content));
   await writeFile(`${storage.resource("documents", "tree")}/binary.bin`, Buffer.from([0, 255, 1]));
   const binary = await tool("read", { path: "binary.bin" });
   assert.equal(binary.size, 3); assert.equal(typeof binary.mime, "string"); assert.equal(binary.content, undefined);
   for (let i = 0; i < 25; i++) await tool("write", { path: "versions.txt", content: String(i) });
-  assert.equal((await tool("history", { path: "versions.txt" })).versions.length, 20);
+  assert.equal((await tool("history", { path: "versions.txt" })).versions.length, 25);
   const root = await tool("list");
   assert.ok(root.entries.some((entry: { name: string }) => entry.name === ".trash"));
   assert.equal(root.dir, ""); assert.equal(root.parent, null);
   await tool("write", { path: "a/b/c.md", content: "# c" });
   assert.deepEqual(await tool("list", { dir: "a/b" }), { dir: "a/b", parent: "a", entries: [{ name: "c.md", kind: "file", path: "a/b/c.md" }], truncated: false });
   assert.deepEqual(module.calls, []);
-  // On activation the documents page is registered with web.
+  // [FILES-009] Only the workspace browser and embedded workspace are registered.
   assert.equal((await module.send({ trigger: { kind: "register", id: "register", firedAt: now }, now, params: {} })).error, undefined);
   const registered = module.calls.find((call: { method: string; params: { target: string } }) => targetName(call.params.target) === "web.page-set");
   assert.equal(registered.params.args.id, "main");
   assert.equal(registered.params.args.title, meta.title);
   assert.equal(registered.params.args.description, meta.descriptionEn);
   assert.deepEqual(registered.params.args.localizations, { "zh-CN": { title: meta.titleZh, description: meta.description } });
-  assert.deepEqual(registered.params.args.tools, ["list", "read", "write", "delete", "move", "history", "restore", "mkdir", "copy"]);
+  assert.deepEqual(registered.params.args.tools, ["read"]);
+  assert.deepEqual(registered.params.args.transfer, { tool: 'file-transfer' });
   const page = new Bun.Transpiler({ loader: "js" }).scan(registered.params.args.javascript);
   assert.ok(page.exports.includes("default"));
   assert.equal(registered.params.args.layout, "workspace");
@@ -68,9 +69,9 @@ try {
   failRegistration = false;
   assert.equal((await activate()).error, undefined);
   const registrations = module.calls.filter((call: { params: { target?: string } }) => targetName(call.params.target) === "web.page-set");
-  assert.deepEqual(registrations.map(call => call.params.args.id), ["main", "sidebar", "workspace", "main", "sidebar", "workspace", "main", "main", "sidebar", "workspace"]);
-  assert.equal(registrations[2]!.params.args.match.slot, 'files.workspace', '[FILES-106] embedded workspace');
-  assert.deepEqual(registrations[1]!.params.args.tools, ["list"]);
+  assert.deepEqual(registrations.map(call => call.params.args.id), ["main", "workspace", "main", "workspace", "main", "main", "workspace"], '[FILES-009]');
+  assert.equal(registrations[1]!.params.args.match.slot, 'files.workspace', '[FILES-106] embedded workspace');
+  assert.deepEqual(registrations[1]!.params.args.tools, []);
   assert.equal(registrations[1]!.params.args.transfer, undefined);
 } finally { await module.stop(); }
 

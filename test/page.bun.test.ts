@@ -15,6 +15,14 @@ async function withFiles(check: (fixture: Awaited<ReturnType<typeof previewFixtu
   finally { await fixture.close(); }
 }
 
+test('directory preview discloses a partial listing from the node', async () => {
+  await withFiles(fixture => async (page, open) => {
+    await open({ path: fixture.directory });
+    await page.getByText('目录内容已截断。').waitFor();
+  }, input => input.action === 'list' ? Response.json({ currentPath: input.path, parentPath: null,
+    entries: [{ name: 'one.txt', kind: 'file', path: join(input.path, 'one.txt') }], truncated: true }) : undefined);
+});
+
 test('directory preview lists canonical paths, retains search and scroll on return, and shows empty directories', async () => {
   await withFiles(fixture => async (page, open) => {
     const folder = join(fixture.directory, 'project');
@@ -22,9 +30,10 @@ test('directory preview lists canonical paths, retains search and scroll on retu
     await mkdir(empty, { recursive: true });
     await Promise.all(Array.from({ length: 200 }, (_, i) => writeFile(join(folder, `item-${String(i < 199 ? i : 200).padStart(3, '0')}.txt`), '')));
     await open({ path: 'project', baseDir: fixture.directory });
-    await page.getByText('目录内容已截断。').waitFor();
-    expect(await page.getByRole('option', { name: 'item-200.txt' }).count()).toBe(0);
-    expect(fixture.inspections.map(call => call.args)).toEqual([
+    await page.getByRole('option', { name: /item-200\.txt/ }).waitFor();
+    expect(await page.getByText('目录内容已截断。').count()).toBe(0);
+    const selections = () => fixture.inspections.map(({args:{token:_, ...selection}})=>selection);
+    expect(selections()).toEqual([
       { action: 'stat', path: 'project', baseDir: fixture.directory }, { action: 'list', path: folder },
     ]);
 
@@ -45,7 +54,7 @@ test('directory preview lists canonical paths, retains search and scroll on retu
     await page.getByText(empty, { exact: true }).waitFor();
     await page.getByText('没有匹配的文件或目录').waitFor();
     expect(await search.inputValue()).toBe('');
-    expect(fixture.inspections.slice(-2).map(call => call.args)).toEqual([
+    expect(selections().slice(-2)).toEqual([
       { action: 'stat', path: empty }, { action: 'list', path: empty },
     ]);
     await page.getByRole('button', { name: '返回' }).click();
@@ -54,13 +63,192 @@ test('directory preview lists canonical paths, retains search and scroll on retu
     expect(await viewport.evaluate(node => node.scrollTop)).toBe(scrollTop);
     await page.getByRole('button', { name: '上一级' }).click();
     await page.getByRole('option', { name: /project/ }).waitFor();
-    expect(fixture.inspections.slice(-2).map(call => call.args)).toEqual([
+    expect(selections().slice(-2)).toEqual([
       { action: 'stat', path: fixture.directory }, { action: 'list', path: fixture.directory },
     ]);
   });
 });
 
-test('[VIEWER-004] Markdown opens rendered and source shows decoded text and line highlights', async () => {
+test('[FILES-010] workspace selection checks bindings, lists once, and never falls back to documents', async () => {
+  await withFiles(fixture => async (page,open) => {
+    const root = {providerId, path:fixture.directory, binding:'local', project:'Example'};
+    await writeFile(join(root.path,'one.md'),'# First');
+    await writeFile(join(root.path,'two.md'),'# Second');
+    const release = Promise.withResolvers<void>();
+    let requests = 0;
+    await page.route('**/file-roots',async route=>{
+      if (++requests===1) { await release.promise; return route.fulfill({status:503}); }
+      return route.fulfill({json:requests===2?[]:[root,{...root,path:root.path+'/sub',project:undefined}]});
+    });
+    await open({main:{},path:''});
+    try { await page.getByText('正在读取工作区…').waitFor(); } finally { release.resolve(); }
+    await page.getByText(/无法读取工作区/).waitFor();
+    const refresh = page.getByRole('button',{name:'刷新',exact:true});
+    await refresh.click();
+    await page.getByText('暂无可用工作区').waitFor();
+    await refresh.click();
+    await page.getByText('授权目录',{exact:true}).waitFor();
+    expect(await page.locator('body').innerText()).not.toMatch(/文档库|上传|回收站|新建文档/);
+    await page.getByText('Example',{exact:true}).click();
+    const tree = page.locator('.files-tree-scroll');
+    await tree.getByText('one.md').waitFor();
+    expect(fixture.inspections.map(call=>call.args.action)).toEqual(['list']);
+    await page.getByRole('button',{name:'收藏',exact:true}).click();
+    await page.getByRole('button',{name:'取消收藏'}).waitFor();
+    const pending = Promise.withResolvers<void>();
+    const releaseStat = Promise.withResolvers<void>();
+    let offline = true;
+    await page.route(url=>url.pathname===endpoint,async route=>{
+      if (route.request().postDataJSON().path.endsWith('/one.md')) {
+        if (offline) { offline=false; return route.abort(); }
+        pending.resolve(); await releaseStat.promise;
+      }
+      return route.continue();
+    });
+    await tree.getByText('one.md').click();
+    await page.getByRole('alert').waitFor();
+    try {
+      await page.getByRole('button',{name:'重试',exact:true}).click();
+      await pending.promise;
+      await tree.getByText('two.md').click();
+      await page.locator('.markdown h1').getByText('Second').waitFor();
+    } finally { releaseStat.resolve(); }
+    expect(await page.getByRole('alert').count()).toBe(0);
+    await page.getByRole('button',{name:'返回工作区列表'}).click();
+    await page.getByText('最近打开',{exact:true}).waitFor();
+    expect(await page.getByText('Example',{exact:true}).count()).toBe(3);
+    await open({main:{provider:providerId,folder:root.path,binding:'changed',file:'one.md'},path:''});
+    await page.getByText(/节点或目录已变更/).waitFor();
+    expect(await page.locator('.files-tree-scroll,.preview-page').count()).toBe(0);
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole('button',{name:'返回工作区列表'}).click();
+    await page.getByText('Example',{exact:true}).first().click();
+    await tree.getByText('two.md').click();
+    await page.getByRole('heading',{name:'Second'}).waitFor();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  });
+},15000);
+
+test('[FILES-010] name search visits later folders and includes matches beyond the first hundred', async () => {
+  await withFiles(fixture => async (page, open) => {
+    const root = { providerId, path: fixture.directory, binding: 'local', project: 'Search fixture' };
+    await page.route('**/file-roots', route => route.fulfill({ json: [root] }));
+    await page.route('**/file-preview', route => {
+      const { path } = route.request().postDataJSON();
+      const entries = path === root.path ? Array.from({ length: 101 }, (_, i) => ({ name: `dir${i}`, kind: 'directory' }))
+        : [{ name: `match-${basename(path)}.txt`, kind: 'file' }];
+      return route.fulfill({ json: { entries, truncated: false } });
+    });
+    await open({ main: {}, path: '' });
+    await page.getByText(root.project, { exact: true }).click();
+    await page.getByRole('button', { name: '按文件名搜索' }).click();
+    await page.getByRole('searchbox').fill('match-');
+    await page.getByText('找到 101 个文件').waitFor();
+    expect(await page.getByText(/match-dir100\.txt/).count()).toBe(1);
+  });
+}, 20_000);
+
+test('[FILES-011] explicit document bookmarks retain read-only preview, source and download', async () => {
+  await withFiles(()=>async (page,open)=>{
+    await open({library:true,path:'old.md'});
+    await page.getByRole('heading',{name:'Archive',level:1}).waitFor();
+    expect(await page.locator('a[download="old.md"]').count()).toBe(1);
+    expect(await page.locator('body').innerText()).not.toMatch(/文档库|上传|编辑|回收站|新建文档/);
+    await page.getByRole('button',{name:'源码'}).click();
+    await page.getByText('# Archive',{exact:true}).waitFor();
+  });
+});
+
+test('[FILES-012] file Markdown aligns headings, limits width and scrolls code, tables and anchors locally', async () => {
+  await withFiles(fixture=>async (page,open)=>{
+    const path=join(fixture.directory,'headings.md');
+    const row='| cell '.repeat(24)+'|';
+    await writeFile(path,['# Title','## 第二节','### Third','Paragraph 正文','- List','[Jump](#end)',
+      '```\n'+'x'.repeat(300)+'\n```',[row,row.replaceAll('cell','---'),row].join('\n'),
+      '![blocked](https://example.invalid/image.png)','Body\n\n'.repeat(40),'## End'].join('\n\n'));
+    await open({path:'',chat:true});
+    await page.getByRole('heading',{level:3,name:'Chat'}).waitFor();
+    for (const lang of ['en','zh-CN']) {
+      await page.evaluate(lang=>localStorage.setItem('chrona.web.language',lang),lang);
+      await open({path});
+      await page.locator('.markdown h1').waitFor();
+      const wide = page.getByRole('button',{name:lang==='en'?'Wide':'宽版',exact:true});
+      for (const theme of ['light','dark']) for (const [width,height] of [[1800,900],[1440,900],[1024,768],[390,844]]) {
+        await page.setViewportSize({width,height});
+        for (const split of [false,true]) {
+          const metrics = await page.evaluate(({theme,split})=>{
+            document.documentElement.dataset.theme=theme;
+            document.getElementById('root')!.style.width=split?'50%':'100%';
+            const doc=document.querySelector('.preview-document')!;
+            const blocks=['h1','h2','h3','p','ul'].map(tag=>doc.querySelector(tag)!);
+            return {left:blocks.map(el=>el.getBoundingClientRect().left),sizes:blocks.map(el=>parseFloat(getComputedStyle(el).fontSize)),
+              fits:doc.scrollWidth<=doc.clientWidth && document.documentElement.scrollWidth<=innerWidth,
+              scroll:['.ui-code pre','.markdown-table-scroll'].map(s=>doc.querySelector(s)!).every(el=>el.scrollWidth>el.clientWidth && getComputedStyle(el).overflowX==='auto')};
+          },{theme,split});
+          expect(new Set(metrics.left).size).toBe(1);
+          const [a,b,c,d]=metrics.sizes;
+          expect(a>b && b>c && c>d).toBe(true);
+          expect(metrics.fits && metrics.scroll).toBe(true);
+        }
+      }
+      await page.setViewportSize({width:1800,height:900});
+      await page.locator('#root').evaluate(el=>el.style.width='100%');
+      const width=()=>page.locator('.markdown').evaluate(el=>el.clientWidth);
+      const normal=await width();
+      await wide.click();
+      expect(await width()).toBeGreaterThan(normal);
+      expect(await width()).toBeLessThan(1800);
+      await page.getByRole('link',{name:'Jump'}).click();
+      expect(await page.locator('.preview-document').evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+      expect(await page.locator('img[src^="https:"]').count()).toBe(0);
+      expect(await page.locator('a[download]').count()).toBe(1);
+    }
+  });
+},15000);
+
+test('[FILES-106] v3 small Markdown reopens verify the revision without a second body request', async () => {
+  const fixture = await previewFixture(undefined,true);
+  try {
+    await withPreviewPage(browser,fixture,async (page,open)=>{
+      const path = join(fixture.directory,'inline.md');
+      await writeFile(path,'# Initial');
+      await open({path,scope:'workspace'});
+      await page.getByRole('heading',{level:1,name:'Initial'}).waitFor();
+      await page.getByText('Close fixture preview').click();
+      await writeFile(path,'# New version');
+      await page.getByText('Open fixture preview').click();
+      await page.getByRole('heading',{level:1,name:'New version'}).waitFor();
+      expect(fixture.inspections.map(call=>[call.version,call.args.action])).toEqual([[3,'stat'],[3,'stat']]);
+    });
+  } finally { await fixture.close(); }
+});
+
+test('[FILES-106] large text bounds transient rows, retains full editor and search', async () => {
+  const release=Promise.withResolvers<void>();
+  try {
+    await withFiles(fixture=>async (page,open)=>{
+      const path=join(fixture.directory,'large.txt');
+      await writeFile(path,'long sample line\n'.repeat(12000)+'last line');
+      await open({path,scope:'workspace'});
+      await page.locator('.preview-line').first().waitFor();
+      expect(await page.locator('.preview-line').count()).toBe(100);
+      release.resolve();
+      await page.locator('.cm-line').first().waitFor();
+      await page.getByRole('searchbox').fill('last line');
+      await page.locator('.preview-line.marked').getByText('last line').waitFor();
+      expect(fixture.inspections.map(call=>call.args.action)).toEqual(['stat','content']);
+    },async input=>{
+      if(input.action!=='content') return;
+      const bytes=await readFile(input.path);
+      return new Response(new ReadableStream({async start(controller){
+        controller.enqueue(bytes.subarray(0,-10)); await release.promise;
+        controller.enqueue(bytes.subarray(-10)); controller.close();
+      }}),{headers:{'content-type':'text/plain'}});
+    });
+  } finally {release.resolve();}
+},10000);
+
+test('[VIEWER-004] Markdown line links open in source and preserve highlights across rendered mode', async () => {
   const release = Promise.withResolvers<void>();
   const beforeEmoji = Buffer.from('\uFEFF# 第一行\r\nnext ');
   const afterEmoji = Buffer.from('\r\ninvalid byte: ');
@@ -70,8 +258,7 @@ test('[VIEWER-004] Markdown opens rendered and source shows decoded text and lin
       const path = join(fixture.directory, 'notes.md');
       await writeFile(path, bytes);
       await open({ path: 'notes.md', baseDir: fixture.directory, startLine: 2, endLine: 3 });
-      await page.getByRole('heading', { name: '第一行' }).waitFor();
-      await page.getByRole('button', { name: '源码' }).click();
+      await page.locator('.preview-lines').getByText('# 第一行').waitFor();
       release.resolve();
       await page.getByText('invalid byte: �', { exact: true }).waitFor();
       expect(await page.locator('.preview-lines code').allTextContents()).toEqual(['# 第一行', 'next 🌿', 'invalid byte: �']);
